@@ -603,7 +603,7 @@ export default function WatchPage() {
             }]} />
           </div>
           <div className="watch-actions">
-            <WatchBackToYouTube videoId={video.video_id} currentPlaybackSeconds={currentPlaybackSeconds} />
+            <WatchBackToYouTube videoId={video.video_id} channelId={video.channel_id} currentPlaybackSeconds={currentPlaybackSeconds} />
             <Button
               ref={likeButtonRef}
               className={`like-btn${video.liked === 1 ? " like-active" : ""}`}
