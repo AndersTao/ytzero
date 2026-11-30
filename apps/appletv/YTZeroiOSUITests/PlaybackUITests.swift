@@ -80,6 +80,40 @@ final class PlaybackUITests: XCTestCase {
         snapshot("05-progress")
     }
 
+    /// Pinching the playing picture in sends it to picture in picture: the
+    /// player's screen goes and the shelves are back, while it plays on.
+    func testPinchInStartsPictureInPicture() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let server = environment["YTZERO_UITEST_SERVER"], let token = environment["YTZERO_UITEST_TOKEN"] else {
+            throw XCTSkip("Set YTZERO_UITEST_SERVER and YTZERO_UITEST_TOKEN to run against a server.")
+        }
+        let app = XCUIApplication()
+        app.launchEnvironment["YTZERO_UITEST_SERVER"] = server
+        app.launchEnvironment["YTZERO_UITEST_TOKEN"] = token
+        app.launchArguments += ["-AppleLanguages", "(da)", "-AppleLocale", "da_DK"]
+        app.launch()
+
+        let shelfTitle = app.staticTexts["Fortsæt med at se"]
+        XCTAssertTrue(shelfTitle.waitForExistence(timeout: 15), "the shelf should load")
+        let shelf = app.scrollViews.element(boundBy: 1)
+        XCTAssertTrue(shelf.buttons.firstMatch.waitForExistence(timeout: 5), "the shelf should have a video")
+        shelf.buttons.firstMatch.tap()
+
+        // Time to fetch, start the stream and play a little.
+        sleep(15)
+        XCTAssertFalse(app.staticTexts["Videoen kunne ikke afspilles."].exists, "the video should play")
+        XCTAssertFalse(shelfTitle.isHittable, "the player should cover the shelves")
+        snapshot("06-before-pinch")
+
+        app.pinch(withScale: 0.4, velocity: -1)
+
+        let back = NSPredicate { _, _ in shelfTitle.isHittable }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: back, object: nil)], timeout: 10), .completed,
+                       "pinching in should take the player's screen away into picture in picture")
+        sleep(2)
+        snapshot("07-picture-in-picture")
+    }
+
     /// The elapsed time the controls show, in seconds. Brings them up with a
     /// tap in the middle and sends them away again.
     private func shownPosition(_ app: XCUIApplication, _ picture: XCUIElement) -> Int {

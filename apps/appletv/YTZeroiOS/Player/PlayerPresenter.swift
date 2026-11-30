@@ -237,14 +237,21 @@ final class PlayerPresenter: NSObject, AVPictureInPictureControllerDelegate {
 }
 
 /// The picture with the controls over it, telling when its screen goes away
-/// (closed, or into picture in picture).
+/// (closed, or into picture in picture). Pinching the picture in sends it to
+/// picture in picture, as the system's own players do.
 final class PlayerController: UIViewController {
     var onDisappear: (() -> Void)?
     weak var pictureInPictureDelegate: AVPictureInPictureControllerDelegate?
 
+    /// How far two fingers must pinch in (to this share of where they
+    /// started) before the picture goes to picture in picture.
+    static let pinchToPictureInPicture: CGFloat = 0.7
+
     private let picture = PlayerLayerView.LayerView()
     private var pictureInPicture: AVPictureInPictureController?
     private var controls: UIViewController?
+    /// Set once a pinch has started picture in picture, so one pinch starts it once.
+    private var pinchStartedPictureInPicture = false
 
     var player: AVPlayer? {
         get { picture.playerLayer.player }
@@ -287,6 +294,25 @@ final class PlayerController: UIViewController {
             controls.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             view.addSubview(controls.view)
             controls.didMove(toParent: self)
+        }
+        if AVPictureInPictureController.isPictureInPictureSupported() {
+            let pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:)))
+            // Taps and double taps on the controls carry on as before.
+            pinch.cancelsTouchesInView = false
+            view.addGestureRecognizer(pinch)
+        }
+    }
+
+    @objc private func pinched(_ pinch: UIPinchGestureRecognizer) {
+        switch pinch.state {
+        case .began:
+            pinchStartedPictureInPicture = false
+        case .changed:
+            guard !pinchStartedPictureInPicture, pinch.scale <= Self.pinchToPictureInPicture else { return }
+            pinchStartedPictureInPicture = true
+            startPictureInPicture()
+        default:
+            break
         }
     }
 
