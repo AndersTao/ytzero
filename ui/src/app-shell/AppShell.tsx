@@ -60,7 +60,7 @@ export default function AppShell({ isAdmin }: { isAdmin: boolean }) {
             {serializeEnhanceConfiguration(preferences.appSettings)}
           </script>
         )}
-        <div className="layout">
+        <div className="layout" style={{ ["--app-icon-color" as string]: preferences.appIconColor }}>
           <AppTopBar
             appName={preferences.appName}
             appIconColor={preferences.appIconColor}

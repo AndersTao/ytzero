@@ -4,6 +4,7 @@ import { Check, Undo2, UserPlus } from "lucide-react";
 import { api } from "../../api";
 import { emit, emitToast } from "../../events";
 import { useI18n } from "../../i18n";
+import "./WatchBackToYouTube.css";
 import { Button } from "../ui";
 import { noteYouTubeRedirect, withoutYouTubeRedirectMarker, youTubeReturnUrl } from "../../youtubeUrl";
 

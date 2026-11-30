@@ -1,0 +1,19 @@
+/*
+ * The two actions for a video the extension sent from YouTube, coloured by
+ * whose they are: "Back to YouTube" in YouTube's red, "Follow" in YT Zero's
+ * own colour (the logo's, set per instance). Once followed, the button is an
+ * ordinary one again, like YouTube's "Subscribed".
+ */
+.ui-button.watch-back-to-youtube {
+  background: #ff0000;
+  color: #fff;
+}
+.ui-button.watch-back-to-youtube:hover { background: #cc0000; }
+
+.ui-button.watch-follow-channel:not(.is-followed) {
+  background: var(--app-icon-color, #0a5fff);
+  color: #fff;
+}
+.ui-button.watch-follow-channel:not(.is-followed):hover {
+  background: color-mix(in srgb, var(--app-icon-color, #0a5fff) 82%, #000);
+}
