@@ -662,7 +662,7 @@ export const ru: Locale = {
     "searchChannelPlaceholder": "Канал поиска по имени или ID",
     "searchYouTubeChannels": "Поиск каналов YouTube для отслеживания",
     "searchYouTube": "Поиск по YouTube",
-    "channelFollowed": "Следующий",
+    "channelFollowed": "Вы подписаны",
     "noMatchingChannels": "Ничто не соответствует этим фильтрам.",
     "noMatchingChannelsHint": "Слишком узко или опечатка. Попробуйте что-нибудь другое.",
     "manageChannelTags": "Управление тегами каналов",

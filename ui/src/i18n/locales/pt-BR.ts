@@ -662,7 +662,7 @@ export const ptBR: Locale = {
     "searchChannelPlaceholder": "Procurar o canal pelo nome ou ID",
     "searchYouTubeChannels": "Procurar canais do YouTube para seguir",
     "searchYouTube": "Procurar no YouTube",
-    "channelFollowed": "Seguir",
+    "channelFollowed": "Seguindo",
     "noMatchingChannels": "Nada combina com estes filtros.",
     "noMatchingChannelsHint": "Muito estreito, ou um erro. Tenta outra coisa.",
     "manageChannelTags": "Gerenciar tags de canais",

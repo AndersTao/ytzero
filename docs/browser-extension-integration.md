@@ -348,6 +348,9 @@ the exact `#ytRedirected` fragment. The watch page then shows a "Back to
 YouTube" action for that video, remembered for the rest of the tab's session,
 and removes the marker from the address bar. The action opens the source video
 at the current position with `#ytNoRedirect`, so the extension lets it through.
+When the profile does not follow the video's channel yet, a "Follow" action
+sits next to it, so a channel found on YouTube is added in one click. Once
+followed it reads "Following" and a second click takes it back.
 
 ## Save for later
 

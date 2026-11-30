@@ -662,7 +662,7 @@ export const ja: Locale = {
     "searchChannelPlaceholder": "名前またはIDでチャンネルを検索",
     "searchYouTubeChannels": "YouTubeチャンネルを検索してフォローしてください",
     "searchYouTube": "YouTubeの検索",
-    "channelFollowed": "お問い合わせ",
+    "channelFollowed": "フォロー中",
     "noMatchingChannels": "これらのフィルタにはマッチしません。",
     "noMatchingChannelsHint": "狭い、またはタイポ。 何か他のものを試してみてください。",
     "manageChannelTags": "チャネルタグの管理",
