@@ -1,6 +1,6 @@
 import { database } from "./database";
 import { classifyIsShort, fetchAllChannelStreams, fetchAllChannelVideos, fetchChannelAbout, fetchChannelFeed, fetchChannelPlaylists, fetchChannelStreams, fetchChannelSubscriberCountFromWatch, fetchChannelVideos, fetchChannelVideosDurations, fetchLiveInfo, fetchPlaylistFeed, fetchPlaylistSnapshot, fetchVideoInfo, fetchVideoPublishedAt, isPrivateVideoError } from "./youtube";
-import { MetadataCookieFallbackBudget } from "./videoMetadataFallback"; import { isRecordedStream } from "./streamVerification";
+import { MetadataCookieFallbackBudget } from "./videoMetadataFallback"; import { isRecordedStream } from "./streamVerification"; import { lookUpVideoNotingMembership, MEMBERS_MARKED_COLUMN, MEMBERS_ONLY_RECHECK_DUE } from "./membersOnlyLookup";
 import { applyAutoTags } from "./autotags";
 import { applyPlaylistRulesToVideo } from "./userPlaylists";
 import { applyFilterRules, refilteringWrites } from "./filterRules";
@@ -1175,15 +1175,15 @@ export async function refreshVideoMetadataBatch(limit = 10): Promise<VideoMetada
   const now = Date.now();
   const candidates = await database
     .prepare(
-      `SELECT video_id, live_status FROM videos
-       WHERE (duration IS NULL OR published_at IS NULL OR published_at = '' OR published_at_approximate = 1)
+      `SELECT video_id, live_status, ${MEMBERS_MARKED_COLUMN} FROM videos
+       WHERE ((duration IS NULL OR published_at IS NULL OR published_at = '' OR published_at_approximate = 1) OR ${MEMBERS_ONLY_RECHECK_DUE})
          AND is_private = 0 AND is_unavailable = 0
          AND live_status IN ('none', 'was_live')
          AND (published_at >= datetime('now', ?) OR created_at >= datetime('now', ?))
        ORDER BY created_at DESC, COALESCE(published_at, '1970-01-01') DESC
        LIMIT ?`
     )
-    .all(VIDEO_MAINTENANCE_CUTOFF, VIDEO_MAINTENANCE_CUTOFF, limit * 3) as { video_id: string; live_status: string }[];
+    .all(VIDEO_MAINTENANCE_CUTOFF, VIDEO_MAINTENANCE_CUTOFF, limit * 3) as { video_id: string; live_status: string; members_marked: number }[];
   const rows = candidates
     .filter((r) => (durationRetry.get(r.video_id)?.nextAt ?? 0) <= now)
     .slice(0, limit);
@@ -1206,9 +1206,9 @@ export async function refreshVideoMetadataBatch(limit = 10): Promise<VideoMetada
   let skipped = 0;
   const cookieFallbackBudget = new MetadataCookieFallbackBudget();
   for (let i = 0; i < rows.length; i++) {
-    const { video_id, live_status } = rows[i];
+    const { video_id, live_status, members_marked } = rows[i];
     try {
-      const info = await fetchVideoInfo(video_id, { cookieFallbackBudget });
+      const info = await lookUpVideoNotingMembership(video_id, { cookieFallbackBudget }, members_marked === 1);
       checked++;
       durationRetry.delete(video_id);
       if (info.duration) {

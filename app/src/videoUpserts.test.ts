@@ -46,7 +46,7 @@ describe("RSS video upsert", () => {
   });
 });
 
-describe("a video a playback found for members only", () => {
+describe("a video a lookup found for members only", () => {
   const library = (seenAt: string | null) => {
     const db = new Database(":memory:");
     db.exec(`
@@ -69,31 +69,30 @@ describe("a video a playback found for members only", () => {
 
   /*
    * A channel can let its members watch first and the feed lists the video
-   * all the same, so the feed's word that it is public is not enough while a
-   * playback has just been told otherwise.
+   * all the same, so the feed's word that it is public does not undo what a
+   * lookup of the video itself found. Only a later lookup does.
    */
-  test("stays marked when the feed lists it the same day", () => {
-    const db = library(new Date().toISOString().replace("T", " ").slice(0, 19));
+  test("stays marked when the feed lists it, however long ago it was found", () => {
+    const db = library("2020-01-01 00:00:00");
     feed(db);
     expect(membersOnly(db)).toBe(1);
   });
 
-  test("stays marked when a channel sync shows it as ordinary the same day", () => {
-    const db = library(new Date().toISOString().replace("T", " ").slice(0, 19));
+  test("stays marked when a channel sync shows it as ordinary", () => {
+    const db = library("2020-01-01 00:00:00");
     sync(db);
     expect(membersOnly(db)).toBe(1);
   });
 
-  // After a day the feed decides again: a members-first video is usually
-  // public by then, and one that is not is marked again by the next playback.
-  test("is cleared by the feed after a day", () => {
-    const db = library("2020-01-01 00:00:00");
+  // A flag with no lookup behind it is the feed's to clear, as before.
+  test("a flag no lookup set is cleared by the feed", () => {
+    const db = library(null);
     feed(db);
     expect(membersOnly(db)).toBe(0);
   });
 
-  test("is cleared by a channel sync after a day", () => {
-    const db = library("2020-01-01 00:00:00");
+  test("and by a channel sync that shows the video as ordinary", () => {
+    const db = library(null);
     sync(db);
     expect(membersOnly(db)).toBe(0);
   });

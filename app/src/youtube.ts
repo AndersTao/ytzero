@@ -3,7 +3,7 @@ import { createRequire } from "module";
 import { decodeHtmlEntities } from "./htmlEntities";
 import { createYoutubeSearch, parseAbbreviatedCount } from "./youtubeSearch";
 import { isYouTubeRateLimitError, isYouTubeRefusalError, readYouTubeResponse, YouTubeRefusalError, youtubeRefusalGate } from "./youtubeRateLimit";
-import { DeletedVideoError, fetchVideoOEmbedAvailability, isDeletedVideoError, isPrivateVideoError, PrivateVideoError } from "./youtubeVideoAvailability";
+import { DeletedVideoError, fetchVideoOEmbedAvailability, isDeletedVideoError, isPrivateVideoError, playerSaysMembersOnly, PrivateVideoError, type VideoMembership } from "./youtubeVideoAvailability";
 import { videoInfoRefusalQuiet, YouTubeRefusingError } from "./youtubeRefusalQuiet";
 import { relatedVideosFromWatchPage, type RelatedVideo } from "./relatedVideos";
 import { acceptLanguage, parseCompactCount, parsePublishedTextAnyLanguage, type PanelLanguage } from "./relatedVideoText";
@@ -14,7 +14,7 @@ import { resolveYouTubeLanguage, youtubeRequestHeaders, youtubeRssHeaders, type 
 import { MetadataCookieFallbackBudget, retryVideoInfoWithCookies } from "./videoMetadataFallback";
 import { AsyncTtlCache } from "./asyncTtlCache";
 import { readYouTubeBodyWithCookies, readYouTubeResponseWithCookies, refreshYouTubeResponseCookies } from "./youtubeCookieJar";
-export { DeletedVideoError, fetchVideoOEmbed, fetchVideoOEmbedAvailability, isDeletedVideoError, isPrivateVideoError, PrivateVideoError, videoOEmbedAvailabilityFromStatus } from "./youtubeVideoAvailability";
+export { DeletedVideoError, fetchVideoOEmbed, fetchVideoOEmbedAvailability, isDeletedVideoError, isPrivateVideoError, playerSaysMembersOnly, PrivateVideoError, videoOEmbedAvailabilityFromStatus } from "./youtubeVideoAvailability";
 const _require = createRequire(import.meta.url);
 const InnerTubeClient = _require("innertube.js");
 const _yt = new InnerTubeClient();
@@ -978,7 +978,7 @@ export const {
   parsePublishedTimeText,
 });
 
-export interface VideoInfo {
+export interface VideoInfo extends VideoMembership {
   videoId: string;
   /** What a reader here should see: the translated title when there is one. */
   title: string;
@@ -1132,7 +1132,7 @@ export function videoInfoFromPlayerResponse(videoId: string, pr: any): VideoInfo
         : "none";
 
   return {
-    videoId: vd.videoId,
+    videoId: vd.videoId, membersOnly: playerSaysMembersOnly(pr?.playabilityStatus),
     title: decodeHtmlEntities(vd.title ?? ""),
     titleOriginal: decodeHtmlEntities(vd.title ?? ""),
     channelId: vd.channelId ?? mf?.externalChannelId ?? "",

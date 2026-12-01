@@ -79,6 +79,7 @@ describe("metadata cookie fallback", () => {
       // yt-dlp says nothing about the embed, and this fork's VideoInfo carries
       // the question; unknown is not the same answer as refused.
       playableInEmbed: null,
+      membersOnly: false,
     });
   });
 

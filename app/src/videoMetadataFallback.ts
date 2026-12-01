@@ -119,6 +119,8 @@ export function parseYtdlpVideoInfo(videoId: string, serialized: string): VideoI
     // yt-dlp answers about the video, not about the embed. Unknown stays
     // unknown rather than being read as a refusal.
     playableInEmbed: null,
+    // yt-dlp's own word for a video kept for the channel's paying members.
+    membersOnly: raw.availability === "subscriber_only",
   };
 }
 
