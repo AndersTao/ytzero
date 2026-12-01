@@ -75,6 +75,17 @@ ind i Safari, og de gemmer som den profil, der ser med i appen.
   - **Gem til senere** lægger videoen i "Gemt til senere", rækken på Main.
   - **Åbn i YT Zero** sætter videoen på pause og åbner den i appen, der hvor
     du var nået til. Safari spørger først, om siden må åbnes i YT Zero.
+
+  Har udvidelsen adgang til youtube.com (Safari spørger første gang, du åbner
+  den på YouTube: vælg *Tillad altid…*), får videosiden også tre knapper. På
+  iPad står de i stedet for YouTubes Abonner-knap, på iPhone på en række under
+  knapperne til synes godt om og del:
+  - **Abonner** følger kanalen i YT Zero (ikke på YouTube). Et tryk mere
+    stopper abonnementet igen.
+  - **Føj til playliste** viser profilens playlister med flueben, hvor videoen
+    allerede er, ligesom YouTubes egen "Gem". Nederst kan du oprette en ny
+    playliste med videoen i.
+  - **YT Zero** gør det samme som *Åbn i YT Zero*.
 - **Del** (`YTZeroShare`): "YT Zero" i delingsarket fra Safari, YouTube-appen
   eller andre steder med et YouTube-link gemmer videoen til senere og lukker
   af sig selv.
@@ -190,7 +201,10 @@ koden via serveren), deler en video til "YT Zero" fra Safari og ser, at
 serveren har den i "Gemt til senere". Bagefter åbner den
 `ytzero://play?v=…`, og afspilleren skal komme frem.
 `SafariExtensionUITests` slår Safari-udvidelsen til i Indstillinger og bruger
-dens popup: Gem til senere og Åbn i YT Zero. Den kører efter
+dens popup: Gem til senere og Åbn i YT Zero. På en iPhone-simulator prøver den også knapperne på
+videosiden: giver udvidelsen adgang til YouTube fra sidemenuen, siger nej tak
+til YouTubes cookies, trykker Abonner og afkrydser en playliste ("UI test",
+som den selv opretter) og ser efter begge dele på serveren. Den kører efter
 `ExtensionsUITests`, der logger appen ind. Begge skal bruge
 `TEST_RUNNER_YTZERO_UITEST_SERVER` med en server, der godkender uden login
 (`YTZERO_AUTH_DISABLE=1`) og kan nå YouTube.

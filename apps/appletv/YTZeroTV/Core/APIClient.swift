@@ -259,6 +259,62 @@ nonisolated struct APIClient: Sendable {
         try expectSuccess(data, response)
     }
 
+    /// The profile's playlists, each marked with whether it holds the video.
+    func playlists(containing videoID: String) async throws -> [APIModels.PlaylistChoice] {
+        let (data, response) = try await send(request("/playlists", query: [URLQueryItem(name: "video_id", value: videoID)]))
+        return try decode(APIModels.PlaylistChoices.self, from: data, status: response.statusCode).playlists
+    }
+
+    /// Puts a video in one of the profile's playlists; the server fetches a video it does not know yet.
+    func addToPlaylist(_ playlistID: Int, videoID: String) async throws {
+        struct Body: Encodable, Sendable { let video_id: String }
+        var add = try request("/playlists/\(playlistID)/videos", method: "POST", body: Body(video_id: videoID))
+        add.timeoutInterval = 60
+        let (data, response) = try await send(add)
+        try expectSuccess(data, response)
+    }
+
+    /// A new, empty playlist for the profile.
+    func createPlaylist(named name: String) async throws -> APIModels.PlaylistChoice {
+        struct Body: Encodable, Sendable { let name: String }
+        struct Result: Decodable, Sendable { let playlist: APIModels.PlaylistChoice }
+        let (data, response) = try await send(request("/playlists", method: "POST", body: Body(name: name)))
+        return try decode(Result.self, from: data, status: response.statusCode).playlist
+    }
+
+    // MARK: Channels
+
+    /// The channel of any video, also one the library does not have yet (see `videoInfo`).
+    func channelID(ofVideo videoID: String) async throws -> String {
+        var lookup = try request("/videos/\(videoID)/info")
+        lookup.timeoutInterval = 60
+        let (data, response) = try await send(lookup)
+        guard let channel = try decode(APIModels.VideoInfoResult.self, from: data, status: response.statusCode).info?.channelId, !channel.isEmpty else {
+            throw APIError.server(status: response.statusCode, message: nil)
+        }
+        return channel
+    }
+
+    /// Whether the profile follows the channel. One the server has never seen is not followed.
+    func follows(channel channelID: String) async throws -> Bool {
+        struct Result: Decodable, Sendable {
+            struct Channel: Decodable, Sendable { let followed: Int? }
+            let channel: Channel
+        }
+        let (data, response) = try await send(request("/channels/\(channelID)"))
+        if response.statusCode == 404 { return false }
+        let followed = try decode(Result.self, from: data, status: response.statusCode).channel.followed
+        return (followed ?? 0) != 0
+    }
+
+    func setFollows(channel channelID: String, _ followed: Bool) async throws {
+        struct Body: Encodable, Sendable { let followed: Bool }
+        var follow = try request("/channels/\(channelID)/follow", method: "PUT", body: Body(followed: followed))
+        follow.timeoutInterval = 60
+        let (data, response) = try await send(follow)
+        try expectSuccess(data, response)
+    }
+
     /// The Shorts feed: the same inbox as Main, Shorts only, newest first.
     func shorts(page: Int) async throws -> [Video] {
         let (data, response) = try await send(request("/feed", query: [

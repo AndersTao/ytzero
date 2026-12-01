@@ -155,8 +155,10 @@ targets:
         MARKETING_VERSION: "1.0"
         CURRENT_PROJECT_VERSION: "1"
   # Safari on iPhone and iPad: a popup on a YouTube video that saves it for
-  # later or opens it in the app. Its native handler uses the app's session
-  # through the App Group, so nothing is signed in to in Safari.
+  # later or opens it in the app, and on a watch page Subscribe, "Add to
+  # playlist" and YT Zero buttons (Web/content.js, through Web/background.js).
+  # Its native handler uses the app's session through the App Group, so
+  # nothing is signed in to in Safari.
   YTZeroSafari:
     type: app-extension
     platform: iOS
