@@ -11,5 +11,20 @@
   "openApp": { "message": "Open YT Zero" },
   "restricted": { "message": "This profile can only watch videos that are already in YT Zero." },
   "failed": { "message": "Could not save the video: $DETAIL$", "placeholders": { "detail": { "content": "$1" } } },
-  "unreachable": { "message": "Could not reach the YT Zero app. Try again." }
+  "unreachable": { "message": "Could not reach the YT Zero app. Try again." },
+  "subscribe": { "message": "Subscribe" },
+  "subscribed": { "message": "Subscribed" },
+  "subscribedToast": { "message": "Subscribed in YT Zero." },
+  "unsubscribedToast": { "message": "Unsubscribed in YT Zero." },
+  "addToPlaylist": { "message": "Add to playlist" },
+  "saveVideoTo": { "message": "Save video to…" },
+  "newPlaylist": { "message": "New playlist" },
+  "playlistName": { "message": "Playlist name" },
+  "createPlaylist": { "message": "Create" },
+  "noPlaylists": { "message": "No playlists yet." },
+  "loadingPlaylists": { "message": "Loading…" },
+  "watchInApp": { "message": "Watch in the YT Zero app from here" },
+  "addedToPlaylist": { "message": "Added to $NAME$.", "placeholders": { "name": { "content": "$1" } } },
+  "removedFromPlaylist": { "message": "Removed from $NAME$.", "placeholders": { "name": { "content": "$1" } } },
+  "actionFailed": { "message": "That did not work: $DETAIL$", "placeholders": { "detail": { "content": "$1" } } }
 }

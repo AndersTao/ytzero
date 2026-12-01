@@ -15,6 +15,7 @@ nonisolated enum APIModels {
     struct VideoInfo: Decodable, Sendable {
         let videoId: String
         let title: String
+        let channelId: String?
         let channelTitle: String
         let thumbnail: String?
         let duration: String?
@@ -140,6 +141,23 @@ nonisolated enum APIModels {
 
     struct UserPlaylists: Decodable, Sendable {
         let playlists: [UserPlaylist]
+    }
+
+    /// One of the profile's playlists, marked with whether it holds a given
+    /// video, as the Safari extension's "Add to playlist" menu lists them.
+    struct PlaylistChoice: Decodable, Sendable {
+        let id: Int
+        let name: String
+        let hasVideo: Int?
+
+        enum CodingKeys: String, CodingKey {
+            case id, name
+            case hasVideo = "has_video"
+        }
+    }
+
+    struct PlaylistChoices: Decodable, Sendable {
+        let playlists: [PlaylistChoice]
     }
 
     struct AuthStatus: Decodable, Sendable {

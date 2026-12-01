@@ -11,5 +11,20 @@
   "openApp": { "message": "Åbn YT Zero" },
   "restricted": { "message": "Denne profil kan kun se videoer, der allerede er i YT Zero." },
   "failed": { "message": "Videoen kunne ikke gemmes: $DETAIL$", "placeholders": { "detail": { "content": "$1" } } },
-  "unreachable": { "message": "YT Zero-appen svarede ikke. Prøv igen." }
+  "unreachable": { "message": "YT Zero-appen svarede ikke. Prøv igen." },
+  "subscribe": { "message": "Abonner" },
+  "subscribed": { "message": "Abonnerer" },
+  "subscribedToast": { "message": "Du abonnerer nu i YT Zero." },
+  "unsubscribedToast": { "message": "Abonnementet er stoppet i YT Zero." },
+  "addToPlaylist": { "message": "Føj til playliste" },
+  "saveVideoTo": { "message": "Gem video i…" },
+  "newPlaylist": { "message": "Ny playliste" },
+  "playlistName": { "message": "Navn på playliste" },
+  "createPlaylist": { "message": "Opret" },
+  "noPlaylists": { "message": "Ingen playlister endnu." },
+  "loadingPlaylists": { "message": "Henter…" },
+  "watchInApp": { "message": "Se videre i YT Zero-appen herfra" },
+  "addedToPlaylist": { "message": "Føjet til $NAME$.", "placeholders": { "name": { "content": "$1" } } },
+  "removedFromPlaylist": { "message": "Fjernet fra $NAME$.", "placeholders": { "name": { "content": "$1" } } },
+  "actionFailed": { "message": "Det lykkedes ikke: $DETAIL$", "placeholders": { "detail": { "content": "$1" } } }
 }
