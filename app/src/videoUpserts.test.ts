@@ -18,6 +18,7 @@ describe("RSS video upsert", () => {
         views INTEGER,
         likes INTEGER,
         members_only INTEGER NOT NULL DEFAULT 0,
+        members_only_seen_at TEXT,
         is_private INTEGER NOT NULL DEFAULT 0,
         is_unavailable INTEGER NOT NULL DEFAULT 0,
         availability_checked_at TEXT,
@@ -42,6 +43,59 @@ describe("RSS video upsert", () => {
 
     expect(db.query("SELECT title, members_only, is_unavailable, availability_checked_at IS NOT NULL AS checked FROM videos WHERE video_id = 'unlock-me'").get())
       .toEqual({ title: "Public release", members_only: 0, is_unavailable: 0, checked: 1 });
+  });
+});
+
+describe("a video a playback found for members only", () => {
+  const library = (seenAt: string | null) => {
+    const db = new Database(":memory:");
+    db.exec(`
+      CREATE TABLE videos (
+        video_id TEXT PRIMARY KEY, channel_id TEXT, title TEXT, title_original TEXT, description TEXT,
+        thumbnail TEXT, published_at TEXT, published_at_approximate INTEGER NOT NULL DEFAULT 0,
+        views INTEGER, likes INTEGER, duration TEXT,
+        members_only INTEGER NOT NULL DEFAULT 0, members_only_seen_at TEXT,
+        is_private INTEGER NOT NULL DEFAULT 0, is_unavailable INTEGER NOT NULL DEFAULT 0,
+        availability_checked_at TEXT
+      );
+    `);
+    db.query("INSERT INTO videos (video_id, channel_id, title, members_only, members_only_seen_at) VALUES ('early', 'channel', 'Members first', 1, ?)")
+      .run(seenAt);
+    return db;
+  };
+  const feed = (db: Database) => db.query(RSS_VIDEO_UPSERT_SQL).run("early", "channel", "Members first", "Members first", "", "", "", null, null);
+  const sync = (db: Database) => db.query(CHANNEL_SYNC_VIDEO_UPSERT_SQL).run("early", "channel", "Members first", null, "", "", "", 0, 0, null, null, null);
+  const membersOnly = (db: Database) => (db.query("SELECT members_only FROM videos WHERE video_id = 'early'").get() as { members_only: number }).members_only;
+
+  /*
+   * A channel can let its members watch first and the feed lists the video
+   * all the same, so the feed's word that it is public is not enough while a
+   * playback has just been told otherwise.
+   */
+  test("stays marked when the feed lists it the same day", () => {
+    const db = library(new Date().toISOString().replace("T", " ").slice(0, 19));
+    feed(db);
+    expect(membersOnly(db)).toBe(1);
+  });
+
+  test("stays marked when a channel sync shows it as ordinary the same day", () => {
+    const db = library(new Date().toISOString().replace("T", " ").slice(0, 19));
+    sync(db);
+    expect(membersOnly(db)).toBe(1);
+  });
+
+  // After a day the feed decides again: a members-first video is usually
+  // public by then, and one that is not is marked again by the next playback.
+  test("is cleared by the feed after a day", () => {
+    const db = library("2020-01-01 00:00:00");
+    feed(db);
+    expect(membersOnly(db)).toBe(0);
+  });
+
+  test("is cleared by a channel sync after a day", () => {
+    const db = library("2020-01-01 00:00:00");
+    sync(db);
+    expect(membersOnly(db)).toBe(0);
   });
 });
 
@@ -156,6 +210,7 @@ describe("a title this instance is showing in its own language", () => {
         views INTEGER,
         likes INTEGER,
         members_only INTEGER NOT NULL DEFAULT 0,
+        members_only_seen_at TEXT,
         is_private INTEGER NOT NULL DEFAULT 0,
         is_unavailable INTEGER NOT NULL DEFAULT 0,
         availability_checked_at TEXT
@@ -212,6 +267,7 @@ describe("a channel sync, which sees both titles at once", () => {
         published_at TEXT,
         published_at_approximate INTEGER NOT NULL DEFAULT 0,
         members_only INTEGER NOT NULL DEFAULT 0,
+        members_only_seen_at TEXT,
         views INTEGER,
         likes INTEGER,
         duration TEXT,

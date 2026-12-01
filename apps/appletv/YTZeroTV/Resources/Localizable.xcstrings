@@ -119,6 +119,16 @@
         }
       }
     },
+    "Only the channel's members can watch this video on YouTube." : {
+      "localizations" : {
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kun kanalens medlemmer kan se den her video på YouTube."
+          }
+        }
+      }
+    },
     "Open the YT Zero app and sign in first." : {
       "localizations" : {
         "da" : {
