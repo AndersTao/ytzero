@@ -868,9 +868,10 @@ export const DATABASE_MIGRATIONS: readonly DatabaseMigration[] = [
       "app/src/websubSchema.sql": "89b7db61d2e146ba8f80d5994a80704af4519c02a94a540a4cfd8acee0cc4e99",
     },
     /*
-     * When a playback was last told a video is for the channel's members only.
-     * The feed lists a members-first video like any other, and for a day after
-     * this the playback's answer outweighs it.
+     * When a lookup (a playback, or the metadata pass) last found a video kept
+     * for the channel's members. The feed lists a members-first video like any
+     * other; while this is set the lookup's answer outweighs it, until a later
+     * lookup finds the video open.
      */
     sqlite: [
       { kind: "add-column", table: "videos", column: "members_only_seen_at", definition: "TEXT" },

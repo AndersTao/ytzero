@@ -39,22 +39,10 @@ export async function recordVideoGone(videoId: string, error: unknown): Promise<
 }
 
 /**
- * How long a playback's word that a video is for members only outweighs a
- * feed that lists it as an ordinary upload.
- *
- * The RSS feed is taken to hold public uploads only, and clears the flag when
- * it sees a video. But a channel can put a video out for its members first and
- * the feed lists it all the same, so the flag a playback just set would be
- * gone at the next refresh. For this long the playback's answer stands; after
- * it the feed decides again, and a video that is still for members only is
- * marked again by the next person turned away.
- */
-export const MEMBERS_ONLY_SEEN_HOLDS = "-1 day";
-
-/**
  * A playback was told the video is for the channel's members only: mark it,
- * so the feed and the players can say so instead of failing. True when it was
- * not marked before.
+ * so the feed and the players can say so instead of failing. The mark stands
+ * until the metadata pass finds the video open (MEMBERS_ONLY_RECHECK in
+ * refresher.ts). True when it was not marked before.
  */
 export async function recordMembersOnly(videoId: string, error: unknown): Promise<boolean> {
   if (!isMembersOnlyVideoError(error)) return false;
