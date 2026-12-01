@@ -28,9 +28,14 @@ final class PlaybackUITests: XCTestCase {
 
         sleep(1)
         snapshot("02-preparing")
-        // Time to fetch, start the stream and play a little. AVKit's controls
-        // should have hidden themselves by then, without a tap.
-        sleep(15)
+        // Time to fetch, start the stream and play a little. The start shows a
+        // spinner and then the picture: play and pause never come up on their own.
+        let playPause = app.buttons.matching(NSPredicate(format: "label IN {'Afspil', 'Play', 'Pause', 'Sæt på pause'}")).firstMatch
+        for _ in 0..<28 {
+            XCTAssertFalse(playPause.exists && playPause.isHittable, "play/pause should not show while the video starts")
+            usleep(500_000)
+        }
+        sleep(1)
         snapshot("02-playing")
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label IN {'Luk', 'Close'}")).firstMatch.isHittable,
                        "the player's controls should hide on their own once it plays")

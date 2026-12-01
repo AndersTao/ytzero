@@ -6,6 +6,10 @@ import UIKit
 /// the top, 15 s back / play / 30 s forward in the middle, title, timeline and
 /// speed at the bottom. A tap shows or hides them.
 ///
+/// A video starts with a spinner and then the picture: the controls stay
+/// away until a tap asks for them or the video is paused, so the start does
+/// not show play turning into pause while the bars fill in.
+///
 /// With the controls away, a double tap on either side of the picture skips
 /// 15 s back or forward, as in other video apps. On an iPhone that is only
 /// when it is held sideways; standing up, the sides are too narrow to aim for.
@@ -22,7 +26,13 @@ struct PlayerControls: View {
     /// The last double tap's side and a counter, so repeated taps restart the mark.
     @State private var skipMark: (forward: Bool, id: Int)?
 
-    private var showsControls: Bool { model.showsOverlay || model.phase != .playing }
+    /// Set by the first tap, or when the video is paused; until then the
+    /// controls stay away while it plays.
+    @State private var revealed = false
+
+    private var showsControls: Bool {
+        model.phase != .playing || (revealed && model.showsOverlay)
+    }
 
     private var sideZonesActive: Bool {
         guard !showsControls, model.player != nil else { return false }
@@ -58,6 +68,22 @@ struct PlayerControls: View {
         .animation(.easeOut(duration: 0.2), value: showsControls)
         .animation(.easeOut(duration: 0.2), value: model.skipNotice)
         .foregroundStyle(.white)
+        .onChange(of: model.isPlaying) { wasPlaying, isPlaying in
+            // Paused, from here or elsewhere (headphones out, the lock screen):
+            // the controls come up as before.
+            if wasPlaying, !isPlaying, model.phase == .playing { revealed = true }
+        }
+    }
+
+    /// A tap on the picture. The first one brings the controls up; after that
+    /// a tap shows or hides them.
+    private func tapped() {
+        if revealed {
+            model.toggleOverlay()
+        } else {
+            revealed = true
+            model.showOverlayBriefly()
+        }
     }
 
     // MARK: Taps
@@ -71,7 +97,7 @@ struct PlayerControls: View {
                 zone(forward: false).frame(width: side)
                 Color.clear
                     .contentShape(.rect)
-                    .onTapGesture { model.toggleOverlay() }
+                    .onTapGesture { tapped() }
                 zone(forward: true).frame(width: side)
             }
         }
@@ -84,10 +110,10 @@ struct PlayerControls: View {
         if sideZonesActive {
             area
                 .onTapGesture(count: 2) { skip(forward: forward) }
-                .onTapGesture { model.toggleOverlay() }
+                .onTapGesture { tapped() }
                 .accessibilityHidden(true)
         } else {
-            area.onTapGesture { model.toggleOverlay() }
+            area.onTapGesture { tapped() }
         }
     }
 
@@ -177,28 +203,30 @@ struct PlayerControls: View {
                 Spacer()
                 speedMenu
             }
-            if model.duration > 0 {
-                Slider(
-                    value: Binding(
-                        get: { scrubbing ?? model.position },
-                        set: { scrubbing = $0; model.keepOverlay() }
-                    ),
-                    in: 0...model.duration
-                ) { editing in
-                    if !editing, let target = scrubbing {
-                        model.seek(to: target)
-                        scrubbing = nil
-                    }
+            // The timeline keeps its place before the length is known, so
+            // the buttons above do not move when it comes.
+            Slider(
+                value: Binding(
+                    get: { scrubbing ?? model.position },
+                    set: { scrubbing = $0; model.keepOverlay() }
+                ),
+                in: 0...max(model.duration, 1)
+            ) { editing in
+                if !editing, let target = scrubbing {
+                    model.seek(to: target)
+                    scrubbing = nil
                 }
-                .tint(.white)
-                HStack {
-                    Text(verbatim: PlaybackTime.text(scrubbing ?? model.position))
-                    Spacer()
-                    Text(verbatim: "−" + PlaybackTime.text(max(0, model.duration - (scrubbing ?? model.position))))
-                }
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.white.opacity(0.75))
             }
+            .tint(.white)
+            .disabled(model.duration <= 0)
+            HStack {
+                Text(verbatim: PlaybackTime.text(scrubbing ?? model.position))
+                Spacer()
+                Text(verbatim: "−" + PlaybackTime.text(max(0, model.duration - (scrubbing ?? model.position))))
+            }
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.white.opacity(0.75))
+            .opacity(model.duration > 0 ? 1 : 0)
         }
     }
 
@@ -237,8 +265,10 @@ struct PlayerControls: View {
         switch model.phase {
         case .preparing:
             // Below the top bar's buttons, not under them.
-            ProgressView("Preparing video…")
+            ProgressView()
+                .controlSize(.large)
                 .tint(.white)
+                .accessibilityLabel(Text("Preparing video…"))
                 .allowsHitTesting(false)
         case .failed(let message):
             VStack(spacing: 10) {
@@ -254,6 +284,7 @@ struct PlayerControls: View {
         case .playing:
             if model.isBuffering, !showsControls {
                 ProgressView()
+                    .controlSize(.large)
                     .tint(.white)
                     .allowsHitTesting(false)
             }
