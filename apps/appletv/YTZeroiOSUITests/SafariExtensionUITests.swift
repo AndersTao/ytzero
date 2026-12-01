@@ -2,9 +2,10 @@ import XCTest
 
 /// The Safari extension's popup on a YouTube video: "Save for later" goes
 /// through the extension's native handler with the app's session, and the
-/// server lists the video. Turns the extension on in Settings first. Needs
-/// the app signed in to a server (ExtensionsUITests does that) and the same
-/// server in YTZERO_UITEST_SERVER.
+/// server lists the video. Turns the extension on from Safari's own "Manage
+/// Extensions" when it is off (Settings → Apps no longer lists Safari in the
+/// simulator). Needs the app signed in to a server (ExtensionsUITests does
+/// that) and the same server in YTZERO_UITEST_SERVER.
 @MainActor
 final class SafariExtensionUITests: XCTestCase {
     private let videoID = "jNQXAC9IVRw"
@@ -16,7 +17,6 @@ final class SafariExtensionUITests: XCTestCase {
         }
         continueAfterFailure = false
         try await removeFromSavedForLater(videoID, base: base)
-        enableExtension()
 
         let safari = try await openPopup()
 
@@ -45,26 +45,47 @@ final class SafariExtensionUITests: XCTestCase {
         safari.launch()
         safari.open(URL(string: "https://www.youtube.com/watch?v=\(videoID)")!)
         try await Task.sleep(for: .seconds(6))
-        let menu = safari.buttons.matching(NSPredicate(format: "identifier IN {'PageFormatMenuButton', 'MoreMenuButton'}")).firstMatch
-        XCTAssertTrue(menu.waitForExistence(timeout: 5), "the page menu:\n\(safari.debugDescription)")
-        menu.tap()
-        try await Task.sleep(for: .seconds(1))
-        var entry = safari.buttons.matching(NSPredicate(format: "label BEGINSWITH 'YT Zero'")).allElementsBoundByIndex.first(where: \.isHittable)
-        if entry == nil {
-            // Behind "Extensions" in the menu.
-            if let extensions = safari.buttons.matching(NSPredicate(format: "label IN {'Extensions', 'Manage Extensions'}")).allElementsBoundByIndex.first(where: \.isHittable) {
-                extensions.tap()
-                try await Task.sleep(for: .seconds(1))
-                entry = safari.buttons.matching(NSPredicate(format: "label BEGINSWITH 'YT Zero'")).allElementsBoundByIndex.first(where: \.isHittable)
-            }
-        }
-        guard let entry else {
+        rejectCookies(safari)
+        guard let entry = try await extensionEntry(safari) else {
             XCTFail("YT Zero in the page menu:\n\(safari.debugDescription)")
             throw CocoaError(.featureUnsupported)
         }
         entry.tap()
-
         return safari
+    }
+
+    /// The extension's entry, ready to tap: in the toolbar (iPad) or the page
+    /// menu (iPhone), which this opens. Turns the extension on first from
+    /// Safari's "Manage Extensions" when it is off.
+    private func extensionEntry(_ safari: XCUIApplication) async throws -> XCUIElement? {
+        let menu = safari.buttons.matching(NSPredicate(format: "identifier IN {'PageFormatMenuButton', 'MoreMenuButton'}")).firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 10), "the page menu:\n\(safari.debugDescription)")
+        let hittable = { (label: String) in safari.buttons.matching(NSPredicate(format: "label == %@", label)).allElementsBoundByIndex.first(where: \.isHittable) }
+        func find() async throws -> XCUIElement? {
+            if let entry = hittable("YT Zero") { return entry }
+            menu.tap()
+            try await Task.sleep(for: .seconds(2))
+            return hittable("YT Zero")
+        }
+        if let entry = try await find() { return entry }
+        // On the iPad, Manage Extensions is in the toolbar, behind the open menu.
+        if hittable("Manage Extensions") == nil {
+            menu.tap()
+            try await Task.sleep(for: .seconds(1))
+        }
+        guard let manage = hittable("Manage Extensions") else { return nil }
+        manage.tap()
+        let toggle = safari.switches.matching(NSPredicate(format: "label BEGINSWITH 'YT Zero'")).firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10), "YT Zero among the extensions:\n\(safari.debugDescription)")
+        if "\(toggle.value ?? "")" == "0" {
+            // The switch's own knob, at its right end.
+            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+            try await Task.sleep(for: .seconds(1))
+        }
+        attach(safari, "safari-extensions")
+        if let done = hittable("Done") { done.tap() } else { safari.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap() }
+        try await Task.sleep(for: .seconds(2))
+        return try await find()
     }
 
     func testPopupOpensTheVideoInTheApp() async throws {
@@ -72,7 +93,6 @@ final class SafariExtensionUITests: XCTestCase {
             throw XCTSkip("Set YTZERO_UITEST_SERVER to the server the app is signed in to.")
         }
         continueAfterFailure = false
-        enableExtension()
         let safari = try await openPopup()
         let open = safari.buttons["Open in YT Zero"]
         XCTAssertTrue(open.waitForExistence(timeout: 10), "the popup:\n\(safari.debugDescription)")
@@ -167,38 +187,8 @@ final class SafariExtensionUITests: XCTestCase {
     private func allowOnYouTube(_ safari: XCUIApplication) async throws {
         try await Task.sleep(for: .seconds(5))
         rejectCookies(safari)
-        let menu = safari.buttons.matching(NSPredicate(format: "identifier IN {'PageFormatMenuButton', 'MoreMenuButton'}")).firstMatch
-        XCTAssertTrue(menu.waitForExistence(timeout: 10), "the page menu:\n\(safari.debugDescription)")
         let hittable = { (label: String) in safari.buttons.matching(NSPredicate(format: "label == %@", label)).allElementsBoundByIndex.first(where: \.isHittable) }
-        // YT Zero sits in the toolbar (iPad) or in the page menu (iPhone).
-        func extensionEntry() async throws -> XCUIElement? {
-            if let entry = hittable("YT Zero") { return entry }
-            menu.tap()
-            try await Task.sleep(for: .seconds(2))
-            return hittable("YT Zero")
-        }
-        var found = try await extensionEntry()
-        // On the iPad, Manage Extensions is in the toolbar, behind the open menu.
-        if found == nil, hittable("Manage Extensions") == nil {
-            menu.tap()
-            try await Task.sleep(for: .seconds(1))
-        }
-        if found == nil, let manage = hittable("Manage Extensions") {
-            // The extension is off: turn it on.
-            manage.tap()
-            let toggle = safari.switches.matching(NSPredicate(format: "label BEGINSWITH 'YT Zero'")).firstMatch
-            XCTAssertTrue(toggle.waitForExistence(timeout: 10), "YT Zero among the extensions:\n\(safari.debugDescription)")
-            if "\(toggle.value ?? "")" == "0" {
-                // The switch's own knob, at its right end.
-                toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
-                try await Task.sleep(for: .seconds(1))
-            }
-            attach(safari, "safari-extensions")
-            if let done = hittable("Done") { done.tap() } else { safari.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap() }
-            try await Task.sleep(for: .seconds(2))
-            found = try await extensionEntry()
-        }
-        guard let entry = found else {
+        guard let entry = try await extensionEntry(safari) else {
             XCTFail("YT Zero in the page menu:\n\(safari.debugDescription)")
             return
         }
@@ -240,7 +230,6 @@ final class SafariExtensionUITests: XCTestCase {
         if reject.exists { reject.tap() }
     }
 
-
     private func attach(_ app: XCUIApplication, _ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = name
@@ -270,50 +259,5 @@ final class SafariExtensionUITests: XCTestCase {
     private func serverJSON(_ base: URL, _ path: String, method: String = "GET", body: [String: Any]? = nil) async throws -> [String: Any] {
         let data = try await serverRequest(base, path, method: method, body: body)
         return (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
-    }
-
-    /// Settings → Apps → Safari → Extensions → YT Zero → Allow Extension.
-    private func enableExtension() {
-        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
-        settings.launch()
-        // Apps → Safari → Extensions.
-        for label in ["Apps", "Safari", "Extensions"] {
-            let row = settings.buttons.matching(NSPredicate(format: "label == %@", label)).firstMatch
-            let cell = settings.cells.matching(NSPredicate(format: "label == %@", label)).firstMatch
-            _ = row.waitForExistence(timeout: 3) || cell.exists
-            // The app list under Apps may show nothing until searched.
-            let search = settings.searchFields["Search Apps"]
-            if label == "Safari", !(row.exists && row.isHittable), !(cell.exists && cell.isHittable), search.exists {
-                search.tap()
-                search.typeText("Safari")
-                _ = row.waitForExistence(timeout: 5) || cell.waitForExistence(timeout: 5)
-            }
-            var tries = 0
-            while !(row.exists && row.isHittable) && !(cell.exists && cell.isHittable) && tries < 8 {
-                settings.swipeUp()
-                tries += 1
-            }
-            if row.exists && row.isHittable { row.tap() } else if cell.exists { cell.tap() } else {
-                XCTFail("\(label) in Settings:\n\(settings.debugDescription)")
-                return
-            }
-            sleep(1)
-        }
-        let entry = settings.cells.matching(NSPredicate(format: "label BEGINSWITH 'YT Zero'")).firstMatch
-        if !entry.waitForExistence(timeout: 10) {
-            XCTFail("YT Zero among Safari's extensions:\n\(settings.debugDescription)")
-            return
-        }
-        entry.tap()
-        let toggle = settings.switches.firstMatch
-        XCTAssertTrue(toggle.waitForExistence(timeout: 5), "the switch:\n\(settings.debugDescription)")
-        if toggle.value as? String == "0" { toggle.switches.firstMatch.exists ? toggle.switches.firstMatch.tap() : toggle.tap() }
-        // Let it see YouTube without asking each time, where offered.
-        let youtube = settings.cells.matching(NSPredicate(format: "label CONTAINS 'youtube.com' OR label IN {'All Websites', 'Other Websites'}")).firstMatch
-        if youtube.exists {
-            youtube.tap()
-            let allow = settings.cells["Allow"]
-            if allow.waitForExistence(timeout: 3) { allow.tap() }
-        }
     }
 }

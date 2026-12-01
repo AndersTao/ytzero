@@ -200,7 +200,7 @@ også linket `ytzero://play?v=…` direkte.
 koden via serveren), deler en video til "YT Zero" fra Safari og ser, at
 serveren har den i "Gemt til senere". Bagefter åbner den
 `ytzero://play?v=…`, og afspilleren skal komme frem.
-`SafariExtensionUITests` slår Safari-udvidelsen til i Indstillinger og bruger
+`SafariExtensionUITests` slår Safari-udvidelsen til fra Safaris egen "Manage Extensions" og bruger
 dens popup: Gem til senere og Åbn i YT Zero. På en iPhone-simulator prøver den også knapperne på
 videosiden: giver udvidelsen adgang til YouTube fra sidemenuen, siger nej tak
 til YouTubes cookies, trykker Abonner og afkrydser en playliste ("UI test",
