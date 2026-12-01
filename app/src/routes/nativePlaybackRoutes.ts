@@ -9,6 +9,7 @@ import { BEST_HEIGHT, cacheableVideoId } from "../compat/invidious/mediaCache";
 import { RELAY_HLS_HEIGHT, relayHlsPlaylist, relayHlsReadiness, relayHlsTailResponse } from "../relayHls";
 import { offlineCopy, offlineCopyPath, offlineHeight } from "../offlineCopy";
 import { localFileResponse } from "../compat/invidious/media";
+import { membersOnlySeenRecently } from "../videoGoneOnPlayback";
 
 type Environment = { Variables: { userId: number; sessionAdmin?: boolean; profileAdmin?: boolean } };
 
@@ -49,9 +50,15 @@ export function registerNativePlaybackRoutes(api: Hono<Environment>, currentUser
       if ("error" in access) return c.json({ error: access.error }, access.status);
       if (access.child.is_child) return c.json({ error: "playback restricted" }, 403);
       if (!cacheableVideoId(videoId) || !await ytdlpStatus()) return c.json({ error: "relay unavailable" }, 503);
+      // YouTube just said "for the channel's members only": say that, and do
+      // not hand out a stream that can only fail.
+      if (asked === "relay" && await membersOnlySeenRecently(videoId)) return c.json({ error: "members only" }, 403);
       if (asked === "relay-hls") {
         const readiness = await relayHlsReadiness(userId, videoId, Number(start) || 0, 8_000);
-        if (readiness === "failed") return c.json({ error: "relay stream unavailable" }, 502);
+        if (readiness === "failed") {
+          if (await membersOnlySeenRecently(videoId)) return c.json({ error: "members only" }, 403);
+          return c.json({ error: "relay stream unavailable" }, 502);
+        }
         if (readiness === "pending") {
           c.header("Retry-After", "2");
           return c.json({ preparing: true }, 202);

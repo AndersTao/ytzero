@@ -74,6 +74,26 @@ export function isDeletedVideoError(error: unknown): boolean {
   return error instanceof Error && DELETED_WORDINGS.some((wording) => wording.test(error.message));
 }
 
+/**
+ * "Only this channel's members may watch this", as yt-dlp says it.
+ *
+ * Not gone and not private: the video is there, for paying members only, and
+ * often only for a while — a channel can let members watch first and open it
+ * to everyone a day later. yt-dlp's wording is not localised.
+ *
+ *     ERROR: [youtube] 3SmyY602ePc: This video is available to this channel's
+ *     members on level: LTT Members Plus (or any higher level). Join this
+ *     channel to get access to members-only content and other exclusive perks.
+ */
+const MEMBERS_ONLY_WORDINGS = [
+  /available to this channel's members/i,
+  /join this channel to get access to members-only content/i,
+];
+
+export function isMembersOnlyVideoError(error: unknown): boolean {
+  return error instanceof Error && MEMBERS_ONLY_WORDINGS.some((wording) => wording.test(error.message));
+}
+
 export type VideoOEmbedAvailability = "available" | "unavailable" | "unknown";
 
 export function videoOEmbedAvailabilityFromStatus(status: number): VideoOEmbedAvailability {

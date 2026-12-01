@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { isDeletedVideoError, isPrivateVideoError } from "./youtubeVideoAvailability";
+import { isDeletedVideoError, isMembersOnlyVideoError, isPrivateVideoError } from "./youtubeVideoAvailability";
 
 /**
  * `recordVideoGone` writes to the database, so what is worth testing here is the
@@ -65,5 +65,27 @@ describe("the page answers in the language it was asked in", () => {
   test("and none of them matches a refusal in any language", () => {
     expect(isDeletedVideoError(new Error("Sign in to confirm you’re not a bot"))).toBe(false);
     expect(isDeletedVideoError(new Error("Connectez-vous pour confirmer que vous n’êtes pas un robot"))).toBe(false);
+  });
+});
+
+describe("what yt-dlp says when a video is for the channel's members only", () => {
+  const membersOnly = (said: string) => isMembersOnlyVideoError(new Error(said));
+
+  test("the wording, as logged for a members-first upload", () => {
+    expect(membersOnly("ERROR: [youtube] 3SmyY602ePc: This video is available to this channel's members on level: LTT Members Plus (or any higher level). Join this channel to get access to members-only content and other exclusive perks.")).toBe(true);
+    expect(membersOnly("ERROR: [youtube] abc: Join this channel to get access to members-only content like this video, and other exclusive perks.")).toBe(true);
+  });
+
+  test("is neither gone nor private", () => {
+    const said = "ERROR: [youtube] abc: This video is available to this channel's members on level: Members (or any higher level).";
+    expect(isDeletedVideoError(new Error(said))).toBe(false);
+    expect(isPrivateVideoError(new Error(said))).toBe(false);
+  });
+
+  test("a refusal or a failure is not it", () => {
+    expect(membersOnly("ERROR: [youtube] abc: Sign in to confirm you’re not a bot. Use --cookies-from-browser or --cookies")).toBe(false);
+    expect(membersOnly("ERROR: [youtube] abc: Video unavailable")).toBe(false);
+    expect(membersOnly("ERROR: unable to download video data: HTTP Error 500")).toBe(false);
+    expect(membersOnly("")).toBe(false);
   });
 });

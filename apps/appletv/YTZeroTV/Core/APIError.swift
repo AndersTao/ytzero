@@ -15,6 +15,8 @@ nonisolated enum APIError: LocalizedError, Equatable {
         case .unauthorized: String(localized: "Sign in again on this Apple TV.")
         case .expired: String(localized: "The code expired.")
         case .pending: String(localized: "Waiting…")
+        // The server's word for a video YouTube keeps for the channel's paying members.
+        case .server(_, let message?) where message == "members only": String(localized: "Only the channel's members can watch this video on YouTube.")
         case .server(let status, let message): message ?? String(localized: "The server answered \(status).")
         case .invalidAddress: String(localized: "That is not a valid address.")
         }

@@ -1,7 +1,9 @@
 /**
- * RSS contains only publicly available uploads. Seeing a previously
- * members-only video there is therefore authoritative evidence that YouTube
- * has unlocked it for everyone.
+ * RSS contains publicly available uploads, so seeing a previously members-only
+ * video there is taken as evidence that YouTube has unlocked it for everyone.
+ * Except for a day after a playback was told otherwise: a channel can let its
+ * members watch first, and the feed lists that video all the same (see
+ * MEMBERS_ONLY_SEEN_HOLDS).
  */
 export const RSS_VIDEO_UPSERT_SQL = `
   INSERT INTO videos (video_id, channel_id, title, title_original, description, thumbnail, published_at, views, likes)
@@ -24,7 +26,10 @@ export const RSS_VIDEO_UPSERT_SQL = `
     published_at_approximate = CASE WHEN excluded.published_at IS NOT NULL AND excluded.published_at != '' THEN 0 ELSE videos.published_at_approximate END,
     views = COALESCE(excluded.views, videos.views),
     likes = COALESCE(excluded.likes, videos.likes),
-    members_only = 0,
+    members_only = CASE
+      WHEN videos.members_only_seen_at > datetime('now', '-1 day') THEN videos.members_only
+      ELSE 0
+    END,
     is_private = 0,
     is_unavailable = 0,
     availability_checked_at = datetime('now')
@@ -94,7 +99,13 @@ export const CHANNEL_SYNC_VIDEO_UPSERT_SQL = `
         WHEN videos.published_at IS NULL OR videos.published_at = '' THEN 1
         ELSE videos.published_at_approximate
       END,
-      members_only = excluded.members_only,
+      -- A playback that was just told "members only" outweighs a page that
+      -- shows the video as ordinary, for a day (see MEMBERS_ONLY_SEEN_HOLDS).
+      members_only = CASE
+        WHEN excluded.members_only = 1 THEN 1
+        WHEN videos.members_only_seen_at > datetime('now', '-1 day') THEN videos.members_only
+        ELSE 0
+      END,
       views = COALESCE(excluded.views, videos.views),
       duration = COALESCE(excluded.duration, videos.duration),
       is_private = 0,
