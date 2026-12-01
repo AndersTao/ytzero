@@ -30,9 +30,17 @@
   const HIDE = mobile
     ? "yt-compact-channel-bar-view-model yt-subscribe-button-view-model, ytm-slim-video-action-bar-renderer .slim-subscribe-button"
     : "ytd-watch-metadata #subscribe-button";
-  // YouTube marks its dark theme with html[dark]. (The mobile page also sets
-  // darker-dark-theme in the light theme, so that one says nothing.)
-  const darkRules = (selector) => `html[dark] ${selector}`;
+  // The desktop page marks its dark theme with html[dark]; the mobile page
+  // does not say, so there the colour behind the buttons decides.
+  function pageIsDark(anchor) {
+    if (document.documentElement.hasAttribute("dark")) return true;
+    for (let node = anchor; node && node.nodeType === 1; node = node.parentElement) {
+      const parts = getComputedStyle(node).backgroundColor.match(/[\d.]+/g)?.map(Number) ?? [];
+      if (parts.length < 3 || (parts.length > 3 && parts[3] < 0.5)) continue;
+      return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2] < 128;
+    }
+    return matchMedia("(prefers-color-scheme: dark)").matches;
+  }
 
   const STYLE = `
 ${HIDE}{display:none!important}
@@ -46,10 +54,10 @@ ${HIDE}{display:none!important}
 #${ACTIONS_ID} .playlist{background:rgba(0,0,0,.05);color:#0f0f0f}
 #${ACTIONS_ID} .app{padding:0 16px 0 10px}
 #${ACTIONS_ID} .app svg{width:18px;height:18px;margin:0;stroke:#fff;stroke-width:2;stroke-linejoin:round}
-${darkRules(`#${ACTIONS_ID} .subscribe.followed`)}{background:rgba(10,95,255,.28);color:#9dbcff}
-${darkRules(`#${ACTIONS_ID} .playlist`)}{background:rgba(255,255,255,.1);color:#f1f1f1}
+#${ACTIONS_ID}[data-theme=dark] .subscribe.followed{background:rgba(10,95,255,.28);color:#9dbcff}
+#${ACTIONS_ID}[data-theme=dark] .playlist{background:rgba(255,255,255,.1);color:#f1f1f1}
 #${MENU_ID}{position:fixed;z-index:2300;left:0;top:0;box-sizing:border-box;width:280px;max-width:calc(100vw - 16px);padding:8px 0;border-radius:12px;background:#fff;color:#0f0f0f;box-shadow:0 4px 32px rgba(0,0,0,.3);font:400 14px/20px "Roboto","YouTube Sans","Arial",sans-serif;text-align:left}
-${darkRules(`#${MENU_ID}`)}{background:#282828;color:#f1f1f1}
+#${MENU_ID}[data-theme=dark]{background:#282828;color:#f1f1f1}
 #${MENU_ID} .title{padding:8px 16px 12px;font-size:16px;font-weight:500}
 #${MENU_ID} .list{max-height:min(300px,50vh);overflow-y:auto}
 #${MENU_ID} label{display:flex;align-items:center;gap:12px;padding:10px 16px;cursor:pointer}
@@ -198,6 +206,7 @@ ${darkRules(`#${MENU_ID}`)}{background:#282828;color:#f1f1f1}
     closeMenu?.();
     const menu = document.createElement("div");
     menu.id = MENU_ID;
+    menu.dataset.theme = anchor.closest(`#${ACTIONS_ID}`)?.dataset.theme ?? "light";
     menu.setAttribute("role", "dialog");
     menu.setAttribute("aria-label", text("addToPlaylist"));
     const title = document.createElement("div");
@@ -356,7 +365,12 @@ ${darkRules(`#${MENU_ID}`)}{background:#282828;color:#f1f1f1}
       document.getElementById(STYLE_ID)?.remove();
       return;
     }
-    if (existing && existing.previousElementSibling === anchor && existing.dataset.videoId === id) return;
+    const theme = pageIsDark(anchor) ? "dark" : "light";
+    if (existing && existing.previousElementSibling === anchor && existing.dataset.videoId === id) {
+      // The page may change theme while the video plays.
+      existing.dataset.theme = theme;
+      return;
+    }
     existing?.remove();
     closeMenu?.();
     if (!document.getElementById(STYLE_ID)) {
@@ -369,6 +383,7 @@ ${darkRules(`#${MENU_ID}`)}{background:#282828;color:#f1f1f1}
     actions.id = ACTIONS_ID;
     if (mobile) actions.className = "mobile";
     actions.dataset.videoId = id;
+    actions.dataset.theme = theme;
     actions.append(subscribeButton(id), playlistButton(id), appButton(id));
     anchor.after(actions);
   }
