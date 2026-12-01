@@ -94,6 +94,32 @@ export function isMembersOnlyVideoError(error: unknown): boolean {
   return error instanceof Error && MEMBERS_ONLY_WORDINGS.some((wording) => wording.test(error.message));
 }
 
+/** What a lookup of the video says about membership (part of `VideoInfo`). */
+export interface VideoMembership {
+  /**
+   * Whether YouTube keeps the video for the channel's paying members: the
+   * watch page names it but will not play it, and offers a membership
+   * instead. A channel can let its members watch a new upload first, and the
+   * feed lists such a video like any other.
+   */
+  membersOnly: boolean;
+}
+
+/**
+ * "Only this channel's members may watch this", from a player response.
+ *
+ * The video is not playable and the error screen offers a paid membership
+ * (YPC: YouTube paid content), which does not depend on the language the page
+ * was asked in. The wording is the fallback for an answer without the offer.
+ */
+export function playerSaysMembersOnly(playability: any): boolean {
+  if (!playability || playability.status === "OK") return false;
+  if (playability.errorScreen?.playerLegacyDesktopYpcOfferRenderer) return true;
+  const said = [playability.reason, playability.errorScreen?.playerErrorMessageRenderer?.reason?.simpleText]
+    .filter((text) => typeof text === "string").join(" ");
+  return isMembersOnlyVideoError(new Error(said));
+}
+
 export type VideoOEmbedAvailability = "available" | "unavailable" | "unknown";
 
 export function videoOEmbedAvailabilityFromStatus(status: number): VideoOEmbedAvailability {

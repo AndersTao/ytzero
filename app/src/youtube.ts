@@ -3,7 +3,7 @@ import { createRequire } from "module";
 import { decodeHtmlEntities } from "./htmlEntities";
 import { createYoutubeSearch, parseAbbreviatedCount } from "./youtubeSearch";
 import { isYouTubeRateLimitError, isYouTubeRefusalError, readYouTubeResponse, YouTubeRefusalError, youtubeRefusalGate } from "./youtubeRateLimit";
-import { DeletedVideoError, fetchVideoOEmbedAvailability, isDeletedVideoError, isMembersOnlyVideoError, isPrivateVideoError, PrivateVideoError } from "./youtubeVideoAvailability";
+import { DeletedVideoError, fetchVideoOEmbedAvailability, isDeletedVideoError, isPrivateVideoError, playerSaysMembersOnly, PrivateVideoError, type VideoMembership } from "./youtubeVideoAvailability";
 import { videoInfoRefusalQuiet, YouTubeRefusingError } from "./youtubeRefusalQuiet";
 import { relatedVideosFromWatchPage, type RelatedVideo } from "./relatedVideos";
 import { acceptLanguage, parseCompactCount, parsePublishedTextAnyLanguage, type PanelLanguage } from "./relatedVideoText";
@@ -14,7 +14,7 @@ import { resolveYouTubeLanguage, youtubeRequestHeaders, youtubeRssHeaders, type 
 import { MetadataCookieFallbackBudget, retryVideoInfoWithCookies } from "./videoMetadataFallback";
 import { AsyncTtlCache } from "./asyncTtlCache";
 import { readYouTubeBodyWithCookies, readYouTubeResponseWithCookies, refreshYouTubeResponseCookies } from "./youtubeCookieJar";
-export { DeletedVideoError, fetchVideoOEmbed, fetchVideoOEmbedAvailability, isDeletedVideoError, isPrivateVideoError, PrivateVideoError, videoOEmbedAvailabilityFromStatus } from "./youtubeVideoAvailability";
+export { DeletedVideoError, fetchVideoOEmbed, fetchVideoOEmbedAvailability, isDeletedVideoError, isPrivateVideoError, playerSaysMembersOnly, PrivateVideoError, videoOEmbedAvailabilityFromStatus } from "./youtubeVideoAvailability";
 const _require = createRequire(import.meta.url);
 const InnerTubeClient = _require("innertube.js");
 const _yt = new InnerTubeClient();
@@ -978,7 +978,7 @@ export const {
   parsePublishedTimeText,
 });
 
-export interface VideoInfo {
+export interface VideoInfo extends VideoMembership {
   videoId: string;
   /** What a reader here should see: the translated title when there is one. */
   title: string;
@@ -999,13 +999,6 @@ export interface VideoInfo {
    * do not — so an unknown is never mistaken for a refusal.
    */
   playableInEmbed: boolean | null;
-  /**
-   * Whether YouTube keeps the video for the channel's paying members: the
-   * watch page names it but will not play it, and offers a membership
-   * instead. A channel can let its members watch a new upload first, and the
-   * feed lists such a video like any other.
-   */
-  membersOnly: boolean;
 }
 
 export interface VideoCreatorInfo {
@@ -1102,21 +1095,6 @@ export function localisedTitleFromInitialData(initialData: any): string | null {
   return null;
 }
 
-/**
- * "Only this channel's members may watch this", from a player response.
- *
- * The video is not playable and the error screen offers a paid membership
- * (YPC: YouTube paid content), which does not depend on the language the page
- * was asked in. The wording is the fallback for an answer without the offer.
- */
-export function playerSaysMembersOnly(playability: any): boolean {
-  if (!playability || playability.status === "OK") return false;
-  if (playability.errorScreen?.playerLegacyDesktopYpcOfferRenderer) return true;
-  const said = [playability.reason, playability.errorScreen?.playerErrorMessageRenderer?.reason?.simpleText]
-    .filter((text) => typeof text === "string").join(" ");
-  return isMembersOnlyVideoError(new Error(said));
-}
-
 export function videoInfoFromPlayerResponse(videoId: string, pr: any): VideoInfo {
   const vd = pr?.videoDetails;
   if (!vd?.videoId) {
@@ -1154,8 +1132,7 @@ export function videoInfoFromPlayerResponse(videoId: string, pr: any): VideoInfo
         : "none";
 
   return {
-    videoId: vd.videoId,
-    membersOnly: playerSaysMembersOnly(pr?.playabilityStatus),
+    videoId: vd.videoId, membersOnly: playerSaysMembersOnly(pr?.playabilityStatus),
     title: decodeHtmlEntities(vd.title ?? ""),
     titleOriginal: decodeHtmlEntities(vd.title ?? ""),
     channelId: vd.channelId ?? mf?.externalChannelId ?? "",

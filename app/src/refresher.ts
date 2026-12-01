@@ -1,6 +1,6 @@
 import { database } from "./database";
 import { classifyIsShort, fetchAllChannelStreams, fetchAllChannelVideos, fetchChannelAbout, fetchChannelFeed, fetchChannelPlaylists, fetchChannelStreams, fetchChannelSubscriberCountFromWatch, fetchChannelVideos, fetchChannelVideosDurations, fetchLiveInfo, fetchPlaylistFeed, fetchPlaylistSnapshot, fetchVideoInfo, fetchVideoPublishedAt, isPrivateVideoError } from "./youtube";
-import { MetadataCookieFallbackBudget } from "./videoMetadataFallback"; import { isRecordedStream } from "./streamVerification";
+import { MetadataCookieFallbackBudget } from "./videoMetadataFallback"; import { isRecordedStream } from "./streamVerification"; import { lookUpVideoNotingMembership, MEMBERS_MARKED_COLUMN, MEMBERS_ONLY_RECHECK_DUE } from "./membersOnlyLookup";
 import { applyAutoTags } from "./autotags";
 import { applyPlaylistRulesToVideo } from "./userPlaylists";
 import { applyFilterRules, refilteringWrites } from "./filterRules";
@@ -1157,31 +1157,6 @@ async function refreshPlaylistDurations(): Promise<number> {
   }
 }
 
-/**
- * How often a video a lookup found for the channel's members only is asked
- * about again. A channel can let its members watch a new upload first and open
- * it to everyone hours or days later; the feed lists it all along, so only
- * asking again tells the two apart.
- */
-export const MEMBERS_ONLY_RECHECK = "-6 hours";
-
-/**
- * Write down what a watch-page lookup said about membership: a video kept for
- * the channel's members is marked (and when), so the feed can leave it out as
- * the profile chose; one a lookup had marked and that now plays for everyone
- * is let go. A members-only flag from the channel page's own badge, with no
- * lookup behind it, is never cleared here.
- */
-async function recordMembersOnlyLookup(videoId: string, membersOnly: boolean, marked: boolean): Promise<void> {
-  if (membersOnly) {
-    await database.prepare("UPDATE videos SET members_only = 1, members_only_seen_at = datetime('now') WHERE video_id = ?").run(videoId);
-    if (!marked) log.info("video.members_only_found", { videoId });
-  } else if (marked) {
-    await database.prepare("UPDATE videos SET members_only = 0, members_only_seen_at = NULL WHERE video_id = ? AND members_only_seen_at IS NOT NULL").run(videoId);
-    log.info("video.members_only_ended", { videoId });
-  }
-}
-
 /** The batch summary, returned as well as logged so it can be asserted on. */
 export interface VideoMetadataBatchSummary {
   checked: number;
@@ -1198,15 +1173,10 @@ export async function refreshVideoMetadataBatch(limit = 10): Promise<VideoMetada
   }
   await refreshPlaylistDurations();
   const now = Date.now();
-  // Besides what a new video is missing, a video a lookup found for the
-  // channel's members only is asked about again every few hours, until the
-  // channel opens it to everyone (see MEMBERS_ONLY_RECHECK).
   const candidates = await database
     .prepare(
-      `SELECT video_id, live_status,
-              CASE WHEN members_only_seen_at IS NOT NULL THEN 1 ELSE 0 END AS members_marked FROM videos
-       WHERE ((duration IS NULL OR published_at IS NULL OR published_at = '' OR published_at_approximate = 1)
-              OR (members_only = 1 AND members_only_seen_at <= datetime('now', '${MEMBERS_ONLY_RECHECK}')))
+      `SELECT video_id, live_status, ${MEMBERS_MARKED_COLUMN} FROM videos
+       WHERE ((duration IS NULL OR published_at IS NULL OR published_at = '' OR published_at_approximate = 1) OR ${MEMBERS_ONLY_RECHECK_DUE})
          AND is_private = 0 AND is_unavailable = 0
          AND live_status IN ('none', 'was_live')
          AND (published_at >= datetime('now', ?) OR created_at >= datetime('now', ?))
@@ -1238,11 +1208,9 @@ export async function refreshVideoMetadataBatch(limit = 10): Promise<VideoMetada
   for (let i = 0; i < rows.length; i++) {
     const { video_id, live_status, members_marked } = rows[i];
     try {
-      // A recheck must ask YouTube, not read back the answer from hours ago.
-      const info = await fetchVideoInfo(video_id, { cookieFallbackBudget, force: members_marked === 1 });
+      const info = await lookUpVideoNotingMembership(video_id, { cookieFallbackBudget }, members_marked === 1);
       checked++;
       durationRetry.delete(video_id);
-      await recordMembersOnlyLookup(video_id, info.membersOnly, members_marked === 1);
       if (info.duration) {
         await save.run(info.duration, video_id);
         durationsFilled++;
