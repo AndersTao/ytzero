@@ -4,7 +4,9 @@ import UIKit
 
 /// The controls over the picture: close, picture in picture and AirPlay at
 /// the top, 15 s back / play / 30 s forward in the middle, title, timeline and
-/// speed at the bottom. A tap shows or hides them.
+/// speed at the bottom. A tap shows or hides them. A video with chapters
+/// names the one playing under the title, marks them under the timeline, and
+/// lists them in a sheet behind a button beside the speed.
 ///
 /// A video starts with a spinner and then the picture: the controls stay
 /// away until a tap asks for them or the video is paused, so the start does
@@ -29,9 +31,11 @@ struct PlayerControls: View {
     /// Set by the first tap, or when the video is paused; until then the
     /// controls stay away while it plays.
     @State private var revealed = false
+    /// The chapter list is open: the controls stay while it is.
+    @State private var showingChapters = false
 
     private var showsControls: Bool {
-        model.phase != .playing || (revealed && model.showsOverlay)
+        model.phase != .playing || (revealed && model.showsOverlay) || showingChapters
     }
 
     private var sideZonesActive: Bool {
@@ -68,6 +72,13 @@ struct PlayerControls: View {
         .animation(.easeOut(duration: 0.2), value: showsControls)
         .animation(.easeOut(duration: 0.2), value: model.skipNotice)
         .foregroundStyle(.white)
+        .sheet(isPresented: $showingChapters) {
+            ChapterList(chapters: model.chapters, current: model.currentChapter) { chapter in
+                showingChapters = false
+                model.play(chapter: chapter)
+            }
+            .presentationDetents([.medium, .large])
+        }
         .onChange(of: model.isPlaying) { wasPlaying, isPlaying in
             // Paused, from here or elsewhere (headphones out, the lock screen):
             // the controls come up as before.
@@ -195,12 +206,13 @@ struct PlayerControls: View {
                     Text(video.title)
                         .font(.headline)
                         .lineLimit(1)
-                    Text(video.channelTitle)
+                    Text(verbatim: model.currentChapter?.title ?? video.channelTitle)
                         .font(.subheadline)
                         .foregroundStyle(.white.opacity(0.7))
                         .lineLimit(1)
                 }
                 Spacer()
+                if !model.chapters.isEmpty { chapterButton }
                 speedMenu
             }
             // The timeline keeps its place before the length is known, so
@@ -219,6 +231,9 @@ struct PlayerControls: View {
             }
             .tint(.white)
             .disabled(model.duration <= 0)
+            if model.chapters.count > 1, model.duration > 0 {
+                ChapterStrip(chapters: model.chapters, duration: model.duration, position: scrubbing ?? model.position, height: 3)
+            }
             HStack {
                 Text(verbatim: PlaybackTime.text(scrubbing ?? model.position))
                 Spacer()
@@ -252,6 +267,19 @@ struct PlayerControls: View {
         }
         .accessibilityLabel(Text("Playback speed"))
         .simultaneousGesture(TapGesture().onEnded { model.keepOverlay() })
+    }
+
+    /// Opens the list of chapters.
+    private var chapterButton: some View {
+        Button { showingChapters = true } label: {
+            Image(systemName: "list.bullet")
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(.white.opacity(0.18), in: .capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text("Chapters"))
     }
 
     private static func speedText(_ rate: Float) -> String {
@@ -289,6 +317,49 @@ struct PlayerControls: View {
                     .allowsHitTesting(false)
             }
         }
+    }
+}
+
+/// Every chapter with where it starts, the one playing marked; a tap plays
+/// from there. Opens at the one playing.
+private struct ChapterList: View {
+    let chapters: [APIModels.Chapter]
+    let current: APIModels.Chapter?
+    let choose: (APIModels.Chapter) -> Void
+
+    var body: some View {
+        NavigationStack {
+            ScrollViewReader { proxy in
+                List(chapters, id: \.self) { chapter in
+                    Button { choose(chapter) } label: {
+                        HStack(alignment: .firstTextBaseline, spacing: 12) {
+                            Text(verbatim: PlaybackTime.text(chapter.start))
+                                .font(.subheadline.monospacedDigit())
+                                .foregroundStyle(Color.secondary)
+                                .frame(minWidth: 44, alignment: .leading)
+                            Text(verbatim: chapter.title)
+                                .fontWeight(chapter == current ? .semibold : .regular)
+                            Spacer(minLength: 0)
+                            if chapter == current {
+                                Image(systemName: "speaker.wave.2.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(.tint)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text(verbatim: PlaybackTime.text(chapter.start) + "  " + chapter.title))
+                    .accessibilityAddTraits(chapter == current ? .isSelected : [])
+                }
+                .onAppear { if let current { proxy.scrollTo(current, anchor: .center) } }
+            }
+            .navigationTitle(Text("Chapters"))
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        // Not the player's white: the sheet has its own background.
+        .foregroundStyle(Color.primary)
     }
 }
 

@@ -32,6 +32,9 @@ final class PlayerModel {
     private(set) var finished = false
     /// "Skipped: Sponsor", for a moment after SponsorBlock jumped past a part.
     private(set) var skipNotice: String?
+    /// The video's chapters, in order; empty until they arrive, and for a
+    /// video without any.
+    private(set) var chapters: [APIModels.Chapter] = []
 
     private var ticket: String?
     /// The kind of stream playing, asked for again when its ticket runs out:
@@ -68,10 +71,13 @@ final class PlayerModel {
     func start(video: Video, client: APIClient, localFile: URL? = nil) async {
         if let localFile {
             Task { try? await client.recordVisit(video.id) }
+            // Offline this finds nothing, and the copy plays without them.
+            loadChapters(video: video, client: client)
             await play(file: localFile, video: video, client: client)
             return
         }
         try? await client.recordVisit(video.id)
+        loadChapters(video: video, client: client)
         // Asked for alongside the stream, so it is there when playing starts.
         let skipList = video.liveStatus == "live" ? nil : Task { try? await client.skipSegments(video.id) }
         do {
@@ -430,6 +436,41 @@ final class PlayerModel {
     private func turnOffCaptions(on item: AVPlayerItem) async {
         guard let group = try? await item.asset.loadMediaSelectionGroup(for: .legible) else { return }
         item.select(nil, in: group)
+    }
+
+    // MARK: Chapters
+
+    /// Fetched on the side: the server may have to read them off YouTube's
+    /// page first, and nothing about playing waits for them.
+    private func loadChapters(video: Video, client: APIClient) {
+        guard video.liveStatus != "live" else { return }
+        Task {
+            let found = (try? await client.chapters(video.id)) ?? []
+            chapters = VideoChapters.cleaned(found, length: video.durationSeconds ?? 0)
+        }
+    }
+
+    /// The chapter playing now.
+    var currentChapter: APIModels.Chapter? {
+        VideoChapters.index(at: position, in: chapters).map { chapters[$0] }
+    }
+
+    /// To the next chapter, or back to the start of this one (the one before,
+    /// just after a chapter began). False when there is nowhere to go.
+    @discardableResult
+    func jumpChapter(forward: Bool) -> Bool {
+        let target = forward
+            ? VideoChapters.nextStart(from: position, in: chapters)
+            : VideoChapters.previousStart(from: position, in: chapters)
+        guard let target else { return false }
+        play(chapter: target)
+        showFlash(target.title)
+        return true
+    }
+
+    func play(chapter: APIModels.Chapter) {
+        seek(to: chapter.start)
+        showOverlayBriefly()
     }
 
     // MARK: SponsorBlock

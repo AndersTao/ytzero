@@ -414,6 +414,12 @@ nonisolated struct APIClient: Sendable {
         return try decode(APIModels.SkipSegments.self, from: data, status: response.statusCode).segments
     }
 
+    /// The video's chapters, in order; empty when it has none.
+    func chapters(_ id: String) async throws -> [APIModels.Chapter] {
+        let (data, response) = try await send(request("/videos/\(id)/chapters"))
+        return try decode(APIModels.Chapters.self, from: data, status: response.statusCode).chapters
+    }
+
     /// A skip, counted where the web player counts its own (Insights).
     func recordSkip(_ id: String, segment: APIModels.SkipSegment, skipped: Double) async throws {
         struct Body: Encodable, Sendable {
