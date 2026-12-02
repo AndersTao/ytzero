@@ -4,7 +4,7 @@ import { DB_PATH } from "../../db";
 import { MAX_ANSWER_BYTES, localFileResponse } from "./media";
 import { YTDLP, downloadCookiesConfigured, downloadCookiesFile } from "../../downloadConfig";
 import { log } from "../../logger";
-import { recordMembersOnly } from "../../videoGoneOnPlayback";
+import { recordMembersOnly, recordVideoGone } from "../../videoGoneOnPlayback";
 import { potArgsFor } from "../../ytdlpPotProvider";
 
 /**
@@ -416,8 +416,10 @@ export function startFetch(
             .map((line) => line.replace(/https?:\/\/\S+/gi, "<url>").slice(0, 300)),
         });
         rmSync(partial, { force: true });
-        // For the channel's members only: worth keeping, so the players can say so.
+        // For the channel's members only, or taken down: worth keeping, so
+        // the players and the feed can say so.
         await recordMembersOnly(videoId, new Error(said)).catch(() => false);
+        await recordVideoGone(videoId, new Error(said)).catch(() => false);
         return null;
       }
       const delivered = await announcedHeight;
