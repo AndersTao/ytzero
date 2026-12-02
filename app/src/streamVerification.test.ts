@@ -27,7 +27,7 @@ if (process.env[ISOLATION_FLAG] !== "1") {
   const fakeInfo = async (videoId: string) => {
     asked.push(videoId);
     return { videoId, title: "x", channelId: "UCpremieres", channelTitle: "", description: "", thumbnail: "", viewCount: null,
-      publishedAt: null, duration: "1:00:00", liveStatus: streams.has(videoId) ? "was_live" as const : "none" as const, playableInEmbed: null, membersOnly: false };
+      publishedAt: null, duration: "1:00:00", liveStatus: streams.has(videoId) ? "was_live" as const : "none" as const, playableInEmbed: null, membersOnly: false, scheduledStart: null };
   };
   const status = (id: string) => (db.prepare("SELECT live_status FROM videos WHERE video_id=?").get(id) as any).live_status;
 

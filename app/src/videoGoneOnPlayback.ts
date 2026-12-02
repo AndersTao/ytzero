@@ -42,7 +42,7 @@ export async function recordVideoGone(videoId: string, error: unknown): Promise<
  * A playback was told the video is for the channel's members only: mark it,
  * so the feed and the players can say so instead of failing. The mark stands
  * until the metadata pass finds the video open (see
- * membersOnlyLookup.ts). True when it was not marked before.
+ * videoLookupNotes.ts). True when it was not marked before.
  */
 export async function recordMembersOnly(videoId: string, error: unknown): Promise<boolean> {
   if (!isMembersOnlyVideoError(error)) return false;

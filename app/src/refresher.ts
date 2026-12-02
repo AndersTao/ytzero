@@ -1,6 +1,6 @@
 import { database } from "./database";
 import { classifyIsShort, fetchAllChannelStreams, fetchAllChannelVideos, fetchChannelAbout, fetchChannelFeed, fetchChannelPlaylists, fetchChannelStreams, fetchChannelSubscriberCountFromWatch, fetchChannelVideos, fetchChannelVideosDurations, fetchLiveInfo, fetchPlaylistFeed, fetchPlaylistSnapshot, fetchVideoInfo, fetchVideoPublishedAt, isPrivateVideoError } from "./youtube";
-import { MetadataCookieFallbackBudget } from "./videoMetadataFallback"; import { isRecordedStream } from "./streamVerification"; import { lookUpVideoNotingMembership, MEMBERS_MARKED_COLUMN, MEMBERS_ONLY_RECHECK_DUE } from "./membersOnlyLookup";
+import { MetadataCookieFallbackBudget } from "./videoMetadataFallback"; import { isRecordedStream } from "./streamVerification"; import { lookUpVideoNoting, MEMBERS_MARKED_COLUMN, MEMBERS_ONLY_RECHECK_DUE, reopenNoLengthVideosOnce, SCHEDULED_START_PENDING } from "./videoLookupNotes";
 import { applyAutoTags } from "./autotags";
 import { applyPlaylistRulesToVideo } from "./userPlaylists";
 import { applyFilterRules, refilteringWrites } from "./filterRules";
@@ -773,7 +773,7 @@ export async function refreshLiveStatus(channelId: string, options: { notify?: b
       : "";
     await database.prepare(
       `UPDATE videos SET live_status = CASE live_status WHEN 'live' THEN 'was_live' ELSE 'none' END
-       WHERE channel_id = ? AND live_status IN ('live', 'upcoming')${inactiveSql}`
+       WHERE channel_id = ? AND live_status IN ('live', 'upcoming') AND NOT ${SCHEDULED_START_PENDING}${inactiveSql}`
     ).run(channelId, ...activeIds);
   }
 
@@ -1171,7 +1171,7 @@ export async function refreshVideoMetadataBatch(limit = 10): Promise<VideoMetada
     log.info("video.metadata_skipped", { reason: "channel_sync_job_in_progress" });
     return null;
   }
-  await refreshPlaylistDurations();
+  await refreshPlaylistDurations(); await reopenNoLengthVideosOnce();
   const now = Date.now();
   const candidates = await database
     .prepare(
@@ -1208,13 +1208,13 @@ export async function refreshVideoMetadataBatch(limit = 10): Promise<VideoMetada
   for (let i = 0; i < rows.length; i++) {
     const { video_id, live_status, members_marked } = rows[i];
     try {
-      const info = await lookUpVideoNotingMembership(video_id, { cookieFallbackBudget }, members_marked === 1);
+      const info = await lookUpVideoNoting(video_id, { cookieFallbackBudget }, members_marked === 1, live_status);
       checked++;
       durationRetry.delete(video_id);
       if (info.duration) {
         await save.run(info.duration, video_id);
         durationsFilled++;
-      } else if (live_status === "none") {
+      } else if (live_status === "none" && info.liveStatus === "none") {
         await markNone.run(video_id);
       }
       if (info.publishedAt) datesFilled += (await savePublishedAt.run(info.publishedAt, video_id)).changes;

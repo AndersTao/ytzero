@@ -3,7 +3,7 @@ import { createRequire } from "module";
 import { decodeHtmlEntities } from "./htmlEntities";
 import { createYoutubeSearch, parseAbbreviatedCount } from "./youtubeSearch";
 import { isYouTubeRateLimitError, isYouTubeRefusalError, readYouTubeResponse, YouTubeRefusalError, youtubeRefusalGate } from "./youtubeRateLimit";
-import { DeletedVideoError, fetchVideoOEmbedAvailability, isDeletedVideoError, isPrivateVideoError, playerSaysMembersOnly, PrivateVideoError, type VideoMembership } from "./youtubeVideoAvailability";
+import { DeletedVideoError, fetchVideoOEmbedAvailability, isDeletedVideoError, isPrivateVideoError, playerSaysMembersOnly, PrivateVideoError, scheduledStartFrom, type VideoMembership, type VideoSchedule } from "./youtubeVideoAvailability";
 import { videoInfoRefusalQuiet, YouTubeRefusingError } from "./youtubeRefusalQuiet";
 import { relatedVideosFromWatchPage, type RelatedVideo } from "./relatedVideos";
 import { acceptLanguage, parseCompactCount, parsePublishedTextAnyLanguage, type PanelLanguage } from "./relatedVideoText";
@@ -978,7 +978,7 @@ export const {
   parsePublishedTimeText,
 });
 
-export interface VideoInfo extends VideoMembership {
+export interface VideoInfo extends VideoMembership, VideoSchedule {
   videoId: string;
   /** What a reader here should see: the translated title when there is one. */
   title: string;
@@ -1132,7 +1132,7 @@ export function videoInfoFromPlayerResponse(videoId: string, pr: any): VideoInfo
         : "none";
 
   return {
-    videoId: vd.videoId, membersOnly: playerSaysMembersOnly(pr?.playabilityStatus),
+    videoId: vd.videoId, membersOnly: playerSaysMembersOnly(pr?.playabilityStatus), scheduledStart: liveStatus === "upcoming" ? scheduledStartFrom(scheduledStart) : null,
     title: decodeHtmlEntities(vd.title ?? ""),
     titleOriginal: decodeHtmlEntities(vd.title ?? ""),
     channelId: vd.channelId ?? mf?.externalChannelId ?? "",

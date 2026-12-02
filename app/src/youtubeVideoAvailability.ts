@@ -105,6 +105,24 @@ export interface VideoMembership {
   membersOnly: boolean;
 }
 
+/** When a scheduled video goes out (part of `VideoInfo`). */
+export interface VideoSchedule {
+  /**
+   * When a premiere or a scheduled live stream starts, as the database keeps
+   * times (`YYYY-MM-DD HH:MM:SS`, UTC); null for anything else. A premiere
+   * arrives through the channel feed like an ordinary upload, and only the
+   * watch page says it has not gone out yet.
+   */
+  scheduledStart: string | null;
+}
+
+/** YouTube's scheduled start (seconds since 1970, as a string) as the database keeps times. */
+export function scheduledStartFrom(epochSeconds: unknown): string | null {
+  const seconds = Number(epochSeconds);
+  if (!Number.isFinite(seconds) || seconds <= 0) return null;
+  return new Date(seconds * 1000).toISOString().replace("T", " ").slice(0, 19);
+}
+
 /**
  * "Only this channel's members may watch this", from a player response.
  *
