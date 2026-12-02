@@ -4,7 +4,9 @@ import { DB_PATH } from "../../db";
 import { MAX_ANSWER_BYTES, localFileResponse } from "./media";
 import { YTDLP, downloadCookiesConfigured, downloadCookiesFile } from "../../downloadConfig";
 import { log } from "../../logger";
-import { recordMembersOnly, recordVideoGone } from "../../videoGoneOnPlayback";
+import { recordMembersOnly } from "../../videoGoneOnPlayback";
+import { confirmVideoGone } from "../../videoGoneConfirm";
+import { isDeletedVideoError, isPrivateVideoError } from "../../youtubeVideoAvailability";
 import { potArgsFor } from "../../ytdlpPotProvider";
 
 /**
@@ -419,7 +421,9 @@ export function startFetch(
         // For the channel's members only, or taken down: worth keeping, so
         // the players and the feed can say so.
         await recordMembersOnly(videoId, new Error(said)).catch(() => false);
-        await recordVideoGone(videoId, new Error(said)).catch(() => false);
+        // Gone is asked about again before it is written (see videoGoneConfirm.ts).
+        const failure = new Error(said);
+        if (isDeletedVideoError(failure) || isPrivateVideoError(failure)) void confirmVideoGone(videoId, "relay").catch(() => null);
         return null;
       }
       const delivered = await announcedHeight;

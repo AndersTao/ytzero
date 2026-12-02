@@ -306,7 +306,18 @@ describe("a panel stops being an answer when the question changes", () => {
 });
 
 describe("a video YouTube has taken down", () => {
-  test("is written down as gone when its panel is asked for", async () => {
+  test("a failure that says nothing about the video is not passed on", async () => {
+    const gone: string[] = [];
+    const fetch = createRelatedVideoFetcher(
+      async () => [], async () => {}, async () => { throw new Error("HTTP Error 500"); }, () => 1_000,
+      async () => [], async () => {}, async () => [],
+      async (videoId: string) => { gone.push(videoId); return true; },
+    );
+    await fetch("flaky", 1);
+    expect(gone).toEqual([]);
+  });
+
+  test("is checked again when its panel is asked for", async () => {
     const gone: string[] = [];
     const fetch = createRelatedVideoFetcher(
       async () => [],
@@ -316,7 +327,7 @@ describe("a video YouTube has taken down", () => {
       async () => [],
       async () => {},
       async () => [],
-      async (videoId) => { gone.push(videoId); return true; },
+      async (videoId: string) => { gone.push(videoId); return true; },
     );
     expect(await fetch("removed", 1)).toEqual([]);
     expect(gone).toEqual(["removed"]);
@@ -332,7 +343,7 @@ describe("a video YouTube has taken down", () => {
       async () => [],
       async () => {},
       async () => [],
-      async (videoId) => { gone.push(videoId); return true; },
+      async (videoId: string) => { gone.push(videoId); return true; },
     );
     await fetch("refused", 1);
     expect(gone).toEqual([]);
