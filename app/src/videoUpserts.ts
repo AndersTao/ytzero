@@ -4,7 +4,7 @@
  * Except when a lookup of the video itself said otherwise: a channel can let
  * its members watch first, and the feed lists that video all the same. That
  * mark stands until a later lookup finds the video open (see
- * membersOnlyLookup.ts).
+ * videoLookupNotes.ts).
  */
 export const RSS_VIDEO_UPSERT_SQL = `
   INSERT INTO videos (video_id, channel_id, title, title_original, description, thumbnail, published_at, views, likes)

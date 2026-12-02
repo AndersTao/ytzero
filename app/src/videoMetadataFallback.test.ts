@@ -80,6 +80,7 @@ describe("metadata cookie fallback", () => {
       // the question; unknown is not the same answer as refused.
       playableInEmbed: null,
       membersOnly: false,
+      scheduledStart: null,
     });
   });
 
