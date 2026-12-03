@@ -25,7 +25,9 @@ Sådan hænger det sammen:
    kun kan bruges til at se videoer. Den viser Main-feedet som et grid med
    thumbnail, kanalnavn og titel. OK starter videoen i fuld skærm, Højre spoler
    30 s frem og Venstre 15 s tilbage, OK eller et klik i midten sætter pause, og
-   Back går tilbage til Main. Afspilningen fortsætter, hvor man slap, og
+   Back går tilbage til Main. Har videoen kapitler, står kapitlets navn under
+   titlen over en bjælke delt i kapitler: Ned går til det næste, Op til starten
+   af det, der spiller (eller til det forrige, hvis det lige er begyndt). Afspilningen fortsætter, hvor man slap, og
    fremskridt gemmes.
    Øverst står "Fortsæt med at se". Hold OK nede på en video for at få en
    menu med "Markér som set" og "Afvis". Op fra øverste række går til
