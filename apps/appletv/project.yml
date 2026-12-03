@@ -34,6 +34,8 @@ targets:
     info:
       path: YTZeroTV/Info.plist
       properties:
+        # Only the system's HTTPS: no export compliance questions per build.
+        ITSAppUsesNonExemptEncryption: false
         # Where the Top Shelf finds what to show (see TopShelfSnapshot).
         YTZeroAppGroup: $(YTZERO_APP_GROUP)
         # ytzero://play?v=… from the Top Shelf plays a video.
