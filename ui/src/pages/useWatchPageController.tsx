@@ -244,6 +244,7 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
     playPrevious: playPreviousQueueVideo,
     previous: precedingQueueVideo,
     prefetched: prefetchedQueueVideo,
+    returnToOrigin: returnToWatchOrigin,
     show: showUpNextVideo,
     skip: skipUpNextVideo,
     video: upNextVideo,
@@ -253,11 +254,7 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
     navigate,
     queue: playlistId ? null : playbackQueue,
   });
-  const queueEndAction = playbackEndAction(
-    playbackQueue,
-    hasNextQueueVideo,
-    settings?.feed_autoplay_enabled === "1",
-  );
+  const queueEndAction = playbackEndAction(playbackQueue, hasNextQueueVideo, settings?.feed_autoplay_enabled === "1");
   // Desired playback rate, read by the player's onReady/onStateChange so the
   // player effect doesn't need speed in its dependency list.
   const speedRef = useRef("1");
@@ -908,7 +905,7 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
       .finally(() => setRefreshingSuggestions(false));
   }, [id, refreshingSuggestions]);
 
-  // When a video finishes: record completion, advance the playlist if any.
+  // When a video finishes: record completion, advance the playlist if any, else go back to where it was chosen.
   const handleEnded = useCallback(() => {
     if (!id) return;
     if (endedHandledRef.current === id) return;
@@ -920,7 +917,8 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
     if (nextInPlaylistRef.current) navigate(nextInPlaylistRef.current, { state: { fromStart: true } });
     else if (queueEndAction === "advance") playNextQueueVideo();
     else if (queueEndAction === "offer") showUpNextVideo();
-  }, [id, navigate, playNextQueueVideo, queueEndAction, showUpNextVideo, watchTogetherRoomId]);
+    else returnToWatchOrigin();
+  }, [id, navigate, playNextQueueVideo, queueEndAction, returnToWatchOrigin, showUpNextVideo, watchTogetherRoomId]);
 
   const playNextVideo = useCallback(() => {
     if (watchTogetherRoomId) return;
