@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Archive, ArrowDownToLine, Ban, BookmarkPlus, Check, ChevronDown, ChevronUp, Clock, Eye, EyeOff, Filter, GripHorizontal, GripVertical, Headphones, ListFilter, ListMusic, ListPlus, LoaderCircle, Lock, Pencil, Plus, RotateCcw, Trash2, Tv, Undo2, X, Zap } from "lucide-react";
 import { api, type Channel, type FilterRule, type Profile, type Rule, type Tag, type UserPlaylist, type UserPlaylistRule, type Video } from "../../api";
@@ -22,11 +22,14 @@ export function PlaylistSettingsItem({
   rules,
   reload,
   showToast,
+  grip,
 }: {
   playlist: UserPlaylist;
   rules: UserPlaylistRule[];
   reload: () => void;
   showToast: (m: string) => void;
+  /** The handle the playlist is dragged by, where the list can be reordered. */
+  grip?: ReactNode;
 }) {
   const { t, language } = useI18n();
   const [name, setName] = useState(playlist.name);
@@ -70,6 +73,7 @@ export function PlaylistSettingsItem({
   return (
     <div className="playlist-settings-item">
       <div className="playlist-settings-main">
+        {grip}
         <PlaylistIconPicker value={icon} onChange={setIcon} />
         <Input size="sm" className="playlist-settings-name" aria-label={t("playlistName")} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && save()} />
         <Badge size="sm">{formatVideoCount(playlist.video_count, language)}</Badge>

@@ -13,14 +13,27 @@
  * never knew about it.
  */
 export function orderedPlaylistVideoIds(asked: readonly unknown[], held: readonly string[]): string[] {
-  const inPlaylist = new Set(held);
-  const placed: string[] = [];
-  const seen = new Set<string>();
+  return orderedIds(asked, held);
+}
+
+/**
+ * The order a profile's playlists are listed in ("My playlists" on every
+ * screen), by the same rule: the whole order is sent, it can name only the
+ * profile's own playlists, and one it does not name keeps its place after them.
+ */
+export function orderedPlaylistIds(asked: readonly unknown[], held: readonly number[]): number[] {
+  return orderedIds(asked, held);
+}
+
+function orderedIds<T extends string | number>(asked: readonly unknown[], held: readonly T[]): T[] {
+  const inList = new Set<unknown>(held);
+  const placed: T[] = [];
+  const seen = new Set<unknown>();
   for (const candidate of asked) {
-    if (typeof candidate !== "string" || !inPlaylist.has(candidate) || seen.has(candidate)) continue;
+    if (!inList.has(candidate) || seen.has(candidate)) continue;
     seen.add(candidate);
-    placed.push(candidate);
+    placed.push(candidate as T);
   }
-  for (const videoId of held) if (!seen.has(videoId)) placed.push(videoId);
+  for (const id of held) if (!seen.has(id)) placed.push(id);
   return placed;
 }

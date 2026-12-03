@@ -71,6 +71,7 @@ describe("HTTP route manifest", () => {
     // A playlist is a list somebody arranged, so the arrangement is something
     // the page can send back.
     const playlistOrderRoute = "PUT /playlists/:id/order";
+    const playlistsOrderRoute = "PUT /playlists/order";
     // The seam every search provider is reached through.
     const providerRoutes = ["GET /search/providers", "GET /search/external"];
     // Where a profile mints the token its phone signs in with. The dialect's
@@ -92,7 +93,7 @@ describe("HTTP route manifest", () => {
     const deviceSessionRoutes = ["GET /auth/devices", "PUT /auth/devices/:id", "DELETE /auth/devices/:id"];
     for (const route of deviceProfileRoutes) expect(routes).toContain(route);
     const savedForLaterRoutes = ["GET /saved-for-later", "POST /saved-for-later"];
-    const ourRoutes = [...savedForLaterRoutes, searchSuggestRoute, suggestionsRoute, playlistOrderRoute, relayRoute, relayHlsRoute, offlineCopyRoute, skipSegmentsRoute, ...providerRoutes, ...deviceProfileRoutes, ...deviceSessionRoutes, ...invidiousRoutes, ...dailymotionRoutes];
+    const ourRoutes = [...savedForLaterRoutes, searchSuggestRoute, suggestionsRoute, playlistOrderRoute, playlistsOrderRoute, relayRoute, relayHlsRoute, offlineCopyRoute, skipSegmentsRoute, ...providerRoutes, ...deviceProfileRoutes, ...deviceSessionRoutes, ...invidiousRoutes, ...dailymotionRoutes];
     const publicShareManagementRoutes = [
       "GET /public-shares", "PUT /public-shares/policy", "POST /public-shares",
       "PATCH /public-shares/:id", "POST /public-shares/:id/rotate", "DELETE /public-shares/:id",
