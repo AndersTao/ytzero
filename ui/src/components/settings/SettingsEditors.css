@@ -106,3 +106,24 @@
   .playlist-rule-composer > .ui-input, .playlist-rule-composer > .ui-popover:has(.ui-select-menu__trigger), .playlist-rule-composer > .ui-button { flex: 1 1 100%; width: 100%; }
   .playlist-rule-composer .ui-select-menu__trigger { width: 100%; }
 }
+
+/* Moving a playlist up or down the list, by its grip. */
+.playlist-settings-list--reorderable .playlist-settings-order { touch-action: none; }
+.playlist-settings-grip {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  color: var(--text-3);
+  cursor: grab;
+  display: inline-flex;
+  flex: 0 0 auto;
+  height: 28px;
+  justify-content: center;
+  margin-right: -2px;
+  padding: 0;
+  width: 22px;
+}
+.playlist-settings-grip:hover, .playlist-settings-grip:focus-visible { background: var(--surface-3); color: var(--text); }
+.playlist-settings-grip:active, .playlist-settings-order.is-carried .playlist-settings-grip { cursor: grabbing; }
+.playlist-settings-order.is-carried { opacity: 0.55; }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { orderedPlaylistVideoIds } from "./playlistOrder";
+import { orderedPlaylistIds, orderedPlaylistVideoIds } from "./playlistOrder";
 
 describe("putting a playlist in order", () => {
   test("takes the order it is given", () => {
@@ -27,5 +27,20 @@ describe("putting a playlist in order", () => {
 
   test("an empty order changes nothing", () => {
     expect(orderedPlaylistVideoIds([], ["a", "b", "c"])).toEqual(["a", "b", "c"]);
+  });
+});
+
+describe("putting a profile's playlists in order", () => {
+  test("takes the order it is given", () => {
+    expect(orderedPlaylistIds([3, 1, 2], [1, 2, 3])).toEqual([3, 1, 2]);
+  });
+
+  test("keeps a playlist the order forgot, after the ones it named", () => {
+    // One made in another tab while this one was being dragged around.
+    expect(orderedPlaylistIds([3, 1], [1, 2, 3, 4])).toEqual([3, 1, 2, 4]);
+  });
+
+  test("names only the profile's own playlists, each once", () => {
+    expect(orderedPlaylistIds([9, 2, 2, "1", null, 1], [1, 2])).toEqual([2, 1]);
   });
 });

@@ -534,6 +534,9 @@ export const api = {
   // the reader was looking at, and that list can have changed in another tab.
   reorderUserPlaylist: (id: number, videoIds: string[]) =>
     http<{ video_ids: string[] }>(`/playlists/${id}/order`, { method: "PUT", body: JSON.stringify({ video_ids: videoIds }) }),
+  // The profile's playlists, likewise sent as one whole order.
+  reorderUserPlaylists: (playlistIds: number[]) =>
+    http<{ playlist_ids: number[] }>("/playlists/order", { method: "PUT", body: JSON.stringify({ playlist_ids: playlistIds }) }),
   updateUserPlaylist: (id: number, p: Partial<Pick<UserPlaylist, "name" | "icon" | "sort_order" | "offline_policy" | "download_quality">>) =>
     http<{ playlist: UserPlaylist }>(`/playlists/${id}`, { method: "PUT", body: JSON.stringify(p) }),
   deleteUserPlaylist: (id: number) => http(`/playlists/${id}`, { method: "DELETE" }),

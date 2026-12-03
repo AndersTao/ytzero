@@ -29,9 +29,10 @@ import { mergeRemoteChangelog } from "../changelog";
 import DatabaseSettings from "../components/DatabaseSettings";
 import ClientAccessSettings from "../components/settings/ClientAccessSettings";
 import { FollowedPlaylistSettingsList } from "../components/settings/FollowedPlaylistSettingsList";
+import { PlaylistSettingsList } from "../components/settings/PlaylistSettingsList";
 import { scheduleSettingWrite } from "../settingsWriteQueue";
 import ProfilesSettings, { ProfilePasswordSettings } from "../components/settings/ProfileSettings";
-import { ChannelOwnership, FilterRuleGroups, PlaylistSettingsItem, PluginMultiselect, RuleRow, SidebarNavEditor, TagRow } from "../components/settings/SettingsEditors";
+import { ChannelOwnership, FilterRuleGroups, PluginMultiselect, RuleRow, SidebarNavEditor, TagRow } from "../components/settings/SettingsEditors";
 import { ChangelogNote, LogLine, SettingsLoadingState } from "../components/settings/SettingsSupport";
 import { SettingsSearch } from "../components/settings/SettingsSearch";
 import ChannelSettingsDialog, { hasCustomChannelSettings } from "../components/settings/ChannelSettingsDialog";
@@ -825,17 +826,15 @@ export default function SettingsPage({ showToast }: { showToast: (m: string) => 
           {loading && playlists.length === 0 ? (
             <TableSkeleton rows={4} columns={2} />
           ) : (
-            <div className="playlist-settings-list">
-              {filteredPlaylists.map((p) => (
-                <PlaylistSettingsItem
-                  key={p.id}
-                  playlist={p}
-                  rules={playlistRules[p.id] ?? []}
-                  reload={load}
-                  showToast={showToast}
-                />
-              ))}
-            </div>
+            // Reordered only while the whole list is shown: a move within a
+            // search result would land somewhere unseen in the full list.
+            <PlaylistSettingsList
+              playlists={filteredPlaylists}
+              reorderable={!playlistQuery.trim()}
+              rules={playlistRules}
+              reload={load}
+              showToast={showToast}
+            />
           )}
           {!loading && filteredPlaylists.length === 0 && <EmptyState compact icon={<Search />} title={playlistQuery.trim() ? t("noMatchingPlaylists") : t("noPlaylists")} />}
         </SettingsSection>
