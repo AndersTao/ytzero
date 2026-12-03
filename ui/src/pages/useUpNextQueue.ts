@@ -94,11 +94,29 @@ export function useUpNextQueue({ currentVideoId, direction, navigate, queue }: {
     }
   }, [direction, loadingNext, queue, video]);
 
+  // The watch page stays put as one video leads to the next. Where the first
+  // of them was chosen is the entry before the one it opened on, and that is
+  // where a run with nothing after it goes back to. A video opened straight
+  // from a link has no such page, so it stays where it is.
+  const openedAtRef = useRef(historyIndex());
+  const returnToOrigin = useCallback(() => {
+    const openedAt = openedAtRef.current;
+    const at = historyIndex();
+    if (openedAt === null || at === null || openedAt < 1 || at < openedAt) return;
+    navigate(openedAt - 1 - at);
+  }, [navigate]);
+
   const dismiss = useCallback(() => {
     requestRef.current++;
     setLoadingNext(false);
     setVideo(null);
   }, []);
 
-  return { dismiss, hasPrefetched: Boolean(prefetched), hasPrevious: Boolean(previous), loadingNext, play, playPrefetched, playPrevious, prefetched, previous, show, skip, video };
+  return { dismiss, hasPrefetched: Boolean(prefetched), hasPrevious: Boolean(previous), loadingNext, play, playPrefetched, playPrevious, prefetched, previous, returnToOrigin, show, skip, video };
+}
+
+// React Router numbers its own history entries.
+function historyIndex(): number | null {
+  const idx = (window.history.state as { idx?: unknown } | null)?.idx;
+  return typeof idx === "number" ? idx : null;
 }
