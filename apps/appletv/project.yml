@@ -69,6 +69,11 @@ targets:
       path: YTZeroTopShelf/Info.plist
       properties:
         CFBundleDisplayName: YT Zero
+        # App Store Connect refuses an Apple TV extension without these: an
+        # arm64 binary must say so, and its version must be the app's.
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UIRequiredDeviceCapabilities: [arm64]
         YTZeroAppGroup: $(YTZERO_APP_GROUP)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.tv-top-shelf
