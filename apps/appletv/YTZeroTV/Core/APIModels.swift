@@ -139,6 +139,18 @@ nonisolated enum APIModels {
         let uuid: String
     }
 
+    /// A video's chapters, as YouTube lists them under the description and
+    /// the web shows them beside the player.
+    struct Chapters: Decodable, Sendable {
+        let chapters: [Chapter]
+    }
+
+    struct Chapter: Decodable, Sendable, Hashable {
+        let title: String
+        /// Seconds from the start.
+        let start: Double
+    }
+
     struct UserPlaylists: Decodable, Sendable {
         let playlists: [UserPlaylist]
     }

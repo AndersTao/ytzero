@@ -649,6 +649,26 @@
         }
       }
     },
+    "Chapters" : {
+      "localizations" : {
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kapitler"
+          }
+        }
+      }
+    },
+    "Up and down change chapter" : {
+      "localizations" : {
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Op og ned skifter kapitel"
+          }
+        }
+      }
+    },
     "Today" : {
       "localizations" : {
         "da" : {

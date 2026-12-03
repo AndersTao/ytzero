@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Full screen. Right +30 s, left −15 s, select or Play/Pause pauses and
-/// plays, Menu goes back to the shelves. Holding Select offers Mark as
+/// plays, Menu goes back to the shelves. In a video with chapters, down goes
+/// to the next and up back to the start of this one (or the one before). Holding Select offers Mark as
 /// watched and Reject, as the LG TV's 2 and 1 keys do while a video plays.
 struct PlayerView: View {
     let video: Video
@@ -56,6 +57,8 @@ struct PlayerView: View {
             switch direction {
             case .right: model.seek(by: PlayerModel.seekForward)
             case .left: model.seek(by: -PlayerModel.seekBack)
+            case .down where model.jumpChapter(forward: true): break
+            case .up where model.jumpChapter(forward: false): break
             default: model.showOverlayBriefly()
             }
         }
@@ -111,12 +114,25 @@ struct PlayerView: View {
                 Text(video.title)
                     .font(.title2.bold())
                     .lineLimit(2)
+                if let chapter = model.currentChapter {
+                    Text(verbatim: chapter.title)
+                        .font(.headline)
+                        .lineLimit(1)
+                }
                 ProgressView(value: model.duration > 0 ? min(1, model.position / model.duration) : 0)
                     .tint(.white)
+                if model.chapters.count > 1, model.duration > 0 {
+                    ChapterStrip(chapters: model.chapters, duration: model.duration, position: model.position, height: 6)
+                }
                 HStack {
                     Text(verbatim: "\(PlaybackTime.text(model.position)) / \(PlaybackTime.text(model.duration))")
                         .font(.callout.monospacedDigit())
                     Spacer()
+                    if !model.chapters.isEmpty {
+                        Text("Up and down change chapter")
+                            .font(.callout)
+                        Text(verbatim: "·")
+                    }
                     Text("Hold Select for more")
                         .font(.callout)
                 }
