@@ -53,7 +53,8 @@ export default function SidebarPlaylists() {
   return (
     <div className="sidebar-playlists">
       <div className="sidebar-section-title">
-        <span>{t("myPlaylists")}</span>
+        {/* The heading leads to where the playlists are managed and put in order. */}
+        <Link className="sidebar-section-link" to="/settings?tab=playlists">{t("myPlaylists")}</Link>
         <Link className="sidebar-add-btn" title={t("newPlaylist")} aria-label={t("newPlaylist")} to="/settings?tab=playlists">
           <Plus size={15} />
         </Link>
