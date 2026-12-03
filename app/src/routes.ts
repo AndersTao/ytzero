@@ -36,6 +36,7 @@ import { registerImportRoutes } from "./routes/importRoutes";
 import { registerHistoryRoutes } from "./routes/historyRoutes";
 import { registerBookmarkRoutes } from "./routes/bookmarkRoutes";
 import { registerUserPlaylistRoutes } from "./routes/userPlaylistRoutes";
+import { registerPlaylistOrderRoute } from "./routes/playlistOrderRoute";
 import { registerSavedForLaterRoutes } from "./routes/savedForLaterRoutes";
 import { registerBackupRoutes } from "./routes/backupRoutes";
 import { registerFeedRoutes } from "./routes/feedRoutes";
@@ -371,6 +372,7 @@ registerChannelRoutes(api, { currentUserId, isAdmin, hasChildLockSession, attach
 
 registerChannelPlaylistRoutes(api, { currentUserId, attachTags, playlistChannelSyncIsDisabled });
 
+registerPlaylistOrderRoute(api, currentUserId); // before /playlists/:id
 registerUserPlaylistRoutes(api, {
   currentUserId,
   videoSelect,

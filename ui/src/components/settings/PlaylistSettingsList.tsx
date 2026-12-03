@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { GripVertical } from "lucide-react";
-import { api, type UserPlaylist, type UserPlaylistRule } from "../../api";
+import type { UserPlaylist, UserPlaylistRule } from "../../api";
 import { emit } from "../../events";
 import { useI18n } from "../../i18n";
+import { playlistOrderApi } from "../../playlistOrderApi";
 import { movedItem } from "../../playlistReorder";
 import { PlaylistSettingsItem } from "./SettingsEditors";
 
@@ -44,7 +45,7 @@ export function PlaylistSettingsList({
 
   const save = async (asked: number[]) => {
     try {
-      await api.reorderUserPlaylists(asked);
+      await playlistOrderApi.reorder(asked);
       emit("playlists-changed");
     } catch {
       showToast(t("error"));
