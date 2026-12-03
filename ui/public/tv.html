@@ -159,12 +159,20 @@
     #overlay.show { opacity: 1; }
     #ovChannel { font-size: 26px; color: #d0d0d0; }
     #ovTitle { font-size: 40px; font-weight: 600; margin: 6px 0 28px; }
+    #ovChapter { font-size: 30px; font-weight: 600; color: var(--accent); margin: -16px 0 24px; }
+    #ovChapter[hidden], #chapterStrip[hidden], #ovHint[hidden] { display: none; }
     #bar { height: 8px; border-radius: 4px; background: rgba(255,255,255,.25); overflow: hidden; }
     #barFill { height: 100%; width: 0; background: var(--accent); }
-    #time { margin-top: 14px; font-size: 26px; color: #d0d0d0; font-variant-numeric: tabular-nums; }
+    /* The timeline cut into its chapters, the one playing brighter. */
+    #chapterStrip { display: flex; gap: 3px; height: 6px; margin-top: 8px; }
+    #chapterStrip span { min-width: 3px; border-radius: 3px; background: rgba(255,255,255,.35); }
+    #chapterStrip span.current { background: rgba(255,255,255,.9); }
+    #timeRow { display: flex; justify-content: space-between; align-items: baseline; margin-top: 14px; }
+    #time { font-size: 26px; color: #d0d0d0; font-variant-numeric: tabular-nums; }
+    #ovHint { font-size: 24px; color: var(--muted); }
     #flash {
       position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
-      padding: 22px 44px; border-radius: 20px; background: rgba(0,0,0,.6);
+      padding: 22px 44px; border-radius: 20px; background: rgba(0,0,0,.6); max-width: 70%; text-align: center;
       font-size: 48px; font-weight: 700; opacity: 0; transition: opacity .25s ease; pointer-events: none;
     }
     #flash.show { opacity: 1; }
@@ -284,8 +292,10 @@
     <div id="overlay">
       <div id="ovChannel"></div>
       <div id="ovTitle"></div>
+      <div id="ovChapter" hidden></div>
       <div id="bar"><div id="barFill"></div></div>
-      <div id="time"></div>
+      <div id="chapterStrip" hidden></div>
+      <div id="timeRow"><div id="time"></div><div id="ovHint" hidden>Op og ned skifter kapitel</div></div>
     </div>
     <div id="flash"></div>
     <div id="playerError" hidden></div>
@@ -1799,6 +1809,7 @@
       var d = duration(), p = position();
       document.getElementById("barFill").style.width = d ? Math.min(100, p / d * 100) + "%" : "0";
       document.getElementById("time").textContent = fmt(p) + " / " + fmt(d);
+      updateChapters(p, d);
     }
 
     function showOverlay(stay) {
@@ -1808,11 +1819,11 @@
       if (!stay) overlayTimer = setTimeout(function () { if (isPlaying()) overlayEl.classList.remove("show"); }, 3500);
     }
 
-    function flash(text) {
+    function flash(text, ms) {
       flashEl.textContent = text;
       flashEl.classList.add("show");
       clearTimeout(flashTimer);
-      flashTimer = setTimeout(function () { flashEl.classList.remove("show"); }, 900);
+      flashTimer = setTimeout(function () { flashEl.classList.remove("show"); }, ms || 900);
     }
 
     // cc_load_policy=0 is not "off": YouTube restores a remembered caption track,
@@ -1853,6 +1864,7 @@
       // A history row is what puts the video on the "Continue watching" shelf.
       post("/videos/" + encodeURIComponent(v.video_id) + "/watch").catch(function () {});
       loadSkips(v);
+      loadChapters(v);
 
       var start = 0;
       if (v.watch_position && v.watch_duration && v.watch_position > 10 && v.watch_position < v.watch_duration - 30) {
@@ -1901,6 +1913,95 @@
     }
 
     var finished = null;
+
+    // ---------- Chapters ----------
+
+    /*
+     * The chapters the video's description lists, as the Apple TV app has
+     * them: Down goes to the next, Up to the start of this one, or to the one
+     * before when this one has only just begun (as a CD player's back button
+     * does). The one playing is named under the title, over a strip of the
+     * timeline cut into its chapters.
+     */
+    var CHAPTER_BACK_GRACE = 3;
+    var chapters = [];
+    var stripDuration = 0;
+    var ovChapterEl = document.getElementById("ovChapter");
+    var stripEl = document.getElementById("chapterStrip");
+    var hintEl = document.getElementById("ovHint");
+
+    // In order, one per start, none at or past the end.
+    function cleanChapters(list, length) {
+      var seen = {};
+      return (list || [])
+        .filter(function (c) { return c && typeof c.title === "string" && isFinite(c.start) && c.start >= 0 && (!length || c.start < length); })
+        .sort(function (a, b) { return a.start - b.start; })
+        .filter(function (c) { if (seen[c.start]) return false; seen[c.start] = true; return true; });
+    }
+
+    // The chapter `at` is in; -1 before the first or with none.
+    function chapterIndex(at) {
+      for (var k = chapters.length - 1; k >= 0; k--) if (chapters[k].start <= at + 0.5) return k;
+      return -1;
+    }
+
+    function loadChapters(v) {
+      setChapters([]);
+      if (v.live_status === "live" || v.live_status === "upcoming") return;
+      api("/videos/" + encodeURIComponent(v.video_id) + "/chapters").then(function (data) {
+        if (current !== v || !data) return;
+        setChapters(cleanChapters(data.chapters));
+        if (overlayEl.classList.contains("show")) updateOverlay();
+      }).catch(function () {});
+    }
+
+    function setChapters(list) {
+      chapters = list;
+      stripDuration = 0;
+      stripEl.innerHTML = "";
+      updateChapters(0, 0);
+    }
+
+    // One chapter is the whole video: nothing to jump between.
+    function hasChapters() { return chapters.length > 1; }
+
+    function updateChapters(p, d) {
+      if (d && stripDuration !== d && chapters.length) {
+        // Drawn once the length is known, as each chapter's share of it.
+        chapters = cleanChapters(chapters, d);
+        stripDuration = d;
+        stripEl.innerHTML = "";
+        chapters.forEach(function (c, k) {
+          var end = k + 1 < chapters.length ? chapters[k + 1].start : d;
+          var piece = document.createElement("span");
+          piece.style.flex = Math.max(0.001, end - c.start) + " 1 0";
+          stripEl.appendChild(piece);
+        });
+      }
+      var on = hasChapters();
+      hintEl.hidden = !on;
+      stripEl.hidden = !on || !stripDuration;
+      var at = on ? chapterIndex(p) : -1;
+      ovChapterEl.hidden = at < 0;
+      ovChapterEl.textContent = at < 0 ? "" : chapters[at].title;
+      Array.prototype.forEach.call(stripEl.children, function (piece, k) { piece.classList.toggle("current", k === at); });
+    }
+
+    function jumpChapter(forward) {
+      if (!player || !hasChapters()) return false;
+      var at = position(), here = chapterIndex(at), target = null;
+      if (forward) {
+        for (var k = 0; k < chapters.length; k++) if (chapters[k].start > at + 0.5) { target = chapters[k]; break; }
+      } else if (here >= 0) {
+        target = at - chapters[here].start > CHAPTER_BACK_GRACE || here === 0 ? chapters[here] : chapters[here - 1];
+      }
+      if (!target) return false;
+      player.seekTo(target.start, true);
+      flash(target.title, 1600);
+      showOverlay(!isPlaying());
+      updateChapters(target.start, duration());
+      return true;
+    }
 
     // ---------- SponsorBlock ----------
 
@@ -1962,6 +2063,7 @@
       clearInterval(tickTimer);
       clearInterval(skipTimer);
       skips = [];
+      setChapters([]);
       clearTimeout(overlayTimer);
       try { player && player.destroy(); } catch (e) {}
       player = null;
@@ -2004,7 +2106,8 @@
         case KEY.ENTER: case KEY.PLAY_PAUSE: togglePlay(); return true;
         case KEY.PLAY: if (!isPlaying()) togglePlay(); return true;
         case KEY.PAUSE: if (isPlaying()) togglePlay(); return true;
-        case KEY.UP: case KEY.DOWN: showOverlay(false); return true;
+        case KEY.DOWN: if (!jumpChapter(true)) showOverlay(false); return true;
+        case KEY.UP: if (!jumpChapter(false)) showOverlay(false); return true;
         case KEY.BACK:
           // webOS may already turn Back into history.back() itself; only step
           // back here if that did not happen, or Back would leave the app.
