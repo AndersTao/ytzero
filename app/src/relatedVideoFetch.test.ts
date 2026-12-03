@@ -304,3 +304,48 @@ describe("a panel stops being an answer when the question changes", () => {
     expect((await fetch("v5", 1, false, "video")).map((v) => v.videoId)).toEqual(["v5-anon"]);
   });
 });
+
+describe("a video YouTube has taken down", () => {
+  test("a failure that says nothing about the video is not passed on", async () => {
+    const gone: string[] = [];
+    const fetch = createRelatedVideoFetcher(
+      async () => [], async () => {}, async () => { throw new Error("HTTP Error 500"); }, () => 1_000,
+      async () => [], async () => {}, async () => [],
+      async (videoId: string) => { gone.push(videoId); return true; },
+    );
+    await fetch("flaky", 1);
+    expect(gone).toEqual([]);
+  });
+
+  test("is checked again when its panel is asked for", async () => {
+    const gone: string[] = [];
+    const fetch = createRelatedVideoFetcher(
+      async () => [],
+      async () => {},
+      async () => { throw new Error("Video unavailable"); },
+      () => 1_000,
+      async () => [],
+      async () => {},
+      async () => [],
+      async (videoId: string) => { gone.push(videoId); return true; },
+    );
+    expect(await fetch("removed", 1)).toEqual([]);
+    expect(gone).toEqual(["removed"]);
+  });
+
+  test("a refusal is not passed on as an answer about the video", async () => {
+    const gone: string[] = [];
+    const fetch = createRelatedVideoFetcher(
+      async () => [],
+      async () => {},
+      async () => { throw new YouTubeRefusingError(); },
+      () => 1_000,
+      async () => [],
+      async () => {},
+      async () => [],
+      async (videoId: string) => { gone.push(videoId); return true; },
+    );
+    await fetch("refused", 1);
+    expect(gone).toEqual([]);
+  });
+});

@@ -8,6 +8,8 @@ import { panelLanguage } from "./relatedVideoText";
 import { youtubeCookieHeader } from "./youtubeCookieHeader";
 import { knownYouTubeCookieRecognition } from "./youtubeCookieJar";
 import { isYouTubeRefusal } from "./youtubeRefusalQuiet";
+import { confirmVideoGone } from "./videoGoneConfirm";
+import { isDeletedVideoError, isPrivateVideoError } from "./youtubeVideoAvailability";
 
 /**
  * Fetch the panel a profile should see beside a video.
@@ -121,6 +123,12 @@ export function createRelatedVideoFetcher(
     if (!cookieHeader) return [];
     return fetchWatchNextPanel(videoId, cookieHeader, panelLanguage(getUserSetting(userId, "language")));
   },
+  /**
+   * The watch page said the video is gone. Somebody is looking at it right
+   * now, so this is the moment to find out for certain (see
+   * videoGoneConfirm.ts), not the availability sync's turn a day from now.
+   */
+  noteGone: (videoId: string) => Promise<unknown> = (videoId) => confirmVideoGone(videoId, "related"),
 ) {
   return async function fetchRelatedVideos(videoId: string, userId: number, refresh = false, source: RelatedSource = "video"): Promise<RelatedVideo[]> {
     const key = `${userId}:${source}:${videoId}`;
@@ -203,6 +211,7 @@ export function createRelatedVideoFetcher(
       } catch (error) {
         if (!isYouTubeRefusal(error)) {
           log.warn("related.fetch_failed", { videoId, userId, error: error instanceof Error ? error.message : String(error) });
+          if (isDeletedVideoError(error) || isPrivateVideoError(error)) await noteGone(videoId).catch(() => null);
           quietUntil.set(key, now() + EMPTY_QUIET_MS);
           return [];
         }
