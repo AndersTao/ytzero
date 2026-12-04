@@ -60,6 +60,14 @@ export async function reopenNoLengthVideosOnce(): Promise<void> {
 }
 
 /**
+ * Marks a video a watch-page lookup found for members only. The mark is then
+ * asked about again every `MEMBERS_ONLY_RECHECK`, like one the pass made.
+ */
+export async function noteMembersOnly(videoId: string): Promise<void> {
+  await database.prepare("UPDATE videos SET members_only = 1, members_only_seen_at = datetime('now') WHERE video_id = ?").run(videoId);
+}
+
+/**
  * The watch-page lookup the metadata pass makes, writing down what it says
  * about membership and about a premiere still to come. A recheck asks YouTube
  * afresh rather than reading back the answer from hours ago.
@@ -79,7 +87,7 @@ export async function lookUpVideoNoting(
     log.info("video.premiere_found", { videoId, startsAt: info.scheduledStart });
   }
   if (info.membersOnly) {
-    await database.prepare("UPDATE videos SET members_only = 1, members_only_seen_at = datetime('now') WHERE video_id = ?").run(videoId);
+    await noteMembersOnly(videoId);
     if (!marked) log.info("video.members_only_found", { videoId });
   } else if (marked) {
     await database.prepare("UPDATE videos SET members_only = 0, members_only_seen_at = NULL WHERE video_id = ? AND members_only_seen_at IS NOT NULL").run(videoId);

@@ -6,6 +6,7 @@ import { notifyChannelVideos, notifyTagRuleMatches } from "./notifications";
 import { backfillShorts, SHORTS_BATCH_SIZE } from "./refresher";
 import { applyPlaylistRulesToVideo } from "./userPlaylists";
 import { persistDirectVideoInfo } from "./videoInfoPersistence";
+import { noteMembersOnly } from "./videoLookupNotes";
 import { fetchVideoInfo, type VideoInfo } from "./youtube";
 import { isYouTubeRateLimitError, isYouTubeRefusalError } from "./youtubeRateLimit";
 
@@ -38,6 +39,18 @@ export interface AnnouncedVideoOptions {
  * Only the channel the notification was for: a video that turns out to
  * belong to another channel is not added under this one.
  */
+/**
+ * A members-first upload is marked here, as the metadata pass would mark it:
+ * that pass only looks up videos with no length yet, and this lookup has just
+ * given it one, so it would never look again and the video would sit in the
+ * feed as an ordinary upload that will not play.
+ */
+async function noteMembership(info: VideoInfo): Promise<void> {
+  if (!info.membersOnly) return;
+  await noteMembersOnly(info.videoId);
+  log.info("video.members_only_found", { videoId: info.videoId, source: "push" });
+}
+
 export async function addAnnouncedVideos(channelId: string, videoIds: string[], options: AnnouncedVideoOptions = {}): Promise<string[]> {
   const fetchInfo = options.fetchInfo ?? ((videoId: string) => fetchVideoInfo(videoId, { userId: options.userId }));
   const inheritChannelTags = database.prepare(
@@ -60,10 +73,12 @@ export async function addAnnouncedVideos(channelId: string, videoIds: string[], 
     if (await videoExists.get(videoId)) {
       // Listed by the feed already: only what the watch page knows better.
       await persistDirectVideoInfo(info);
+      await noteMembership(info);
       if (info.liveStatus !== "none") log.info("websub.live_status_settled", { channelId, videoId, liveStatus: info.liveStatus });
       continue;
     }
     await persistDirectVideoInfo(info);
+    await noteMembership(info);
     // That write is shared with lookups of videos nobody follows, and marks
     // the row external; this one belongs to a followed channel.
     await database.prepare("UPDATE videos SET external = 0 WHERE video_id = ?").run(videoId);
