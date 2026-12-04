@@ -33,8 +33,8 @@ describe("cross-database schema migrations", () => {
     await database.exec("CREATE TABLE invidious_tokens (user_id INTEGER NOT NULL PRIMARY KEY, token_hash TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), last_used_at TEXT)");
     await database.exec("INSERT INTO invidious_tokens (user_id, token_hash, created_at) VALUES (1, 'abc123', '2026-11-23 17:55:19')");
 
-    expect(await applyDatabaseMigrations(database)).toBe(213);
-    expect(await applyDatabaseMigrations(database)).toBe(213);
+    expect(await applyDatabaseMigrations(database)).toBe(214);
+    expect(await applyDatabaseMigrations(database)).toBe(214);
     // It carries over unnamed, so the apps using it stay signed in.
     expect(await database.prepare("SELECT user_id, name, token_hash, created_at FROM client_tokens").all()).toEqual([
       { user_id: 1, name: "", token_hash: "abc123", created_at: "2026-11-23 17:55:19" },
@@ -121,7 +121,7 @@ describe("cross-database schema migrations", () => {
         .run(migration.version, migration.name, "2026-09-03T00:00:00.000Z");
     }
 
-    expect(await applyDatabaseMigrations(database)).toBe(213);
+    expect(await applyDatabaseMigrations(database)).toBe(214);
     const columns = await database.prepare('PRAGMA table_info("downloads")').all<{ name: string }>();
     for (const name of ["progress_percent", "progress_total_bytes", "progress_speed", "worker_id", "worker_heartbeat_at_ms"]) {
       expect(columns.some((column) => column.name === name)).toBe(true);

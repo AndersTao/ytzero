@@ -902,6 +902,29 @@ export const DATABASE_MIGRATIONS: readonly DatabaseMigration[] = [
       { kind: "add-column", table: "videos", column: "scheduled_start_at", definition: "TEXT" },
     ],
   },
+  {
+    version: 214,
+    name: "members-first-opened-at",
+    schemaHashes: {
+      "app/src/schema.sql": "04a51fc4bf3531dc29b8a959fa81e2c31dd4d919e7b713137bc8143d6a6a4a52",
+      "app/src/channelPostsSchema.sql": "70a7df33bf373524cf6cd0687e46d7987a7cd90a2619fd9586d12d6f940d45a5",
+      "app/src/tubeArchivistSchema.sql": "31e77b7af023276f38d1075b0a5a2197fef150513f010b90bab5909971871056",
+      "app/src/dailymotionSchema.sql": "6e43314a30a4f5038dfd3cc2f44df69dc48090be8c68be4315090846259cdc7a",
+      "app/src/invidiousSchema.sql": "3f22e8a55aea8a6be6cb5251d60a72702ed1d255b8e22aa61b640e1ce0639946",
+      "app/src/websubSchema.sql": "89b7db61d2e146ba8f80d5994a80704af4519c02a94a540a4cfd8acee0cc4e99",
+    },
+    /*
+     * When a members-first video opened to everyone, as the recheck found it
+     * (see videoLookupNotes.ts). Its publish date is moved there, and while
+     * this is set no later listing moves it back.
+     */
+    sqlite: [
+      { kind: "add-column", table: "videos", column: "public_at", definition: "TEXT" },
+    ],
+    postgres: [
+      { kind: "add-column", table: "videos", column: "public_at", definition: "TEXT" },
+    ],
+  },
 ];
 
 function quoteIdentifier(identifier: string): string {
