@@ -23,7 +23,7 @@ export const RSS_VIDEO_UPSERT_SQL = `
     title_original = COALESCE(excluded.title_original, videos.title_original),
     description = excluded.description,
     thumbnail = CASE WHEN TRIM(excluded.thumbnail) != '' THEN excluded.thumbnail ELSE videos.thumbnail END,
-    published_at = CASE WHEN excluded.published_at IS NOT NULL AND excluded.published_at != '' THEN excluded.published_at ELSE videos.published_at END,
+    published_at = CASE WHEN videos.public_at IS NULL AND excluded.published_at IS NOT NULL AND excluded.published_at != '' THEN excluded.published_at ELSE videos.published_at END,
     published_at_approximate = CASE WHEN excluded.published_at IS NOT NULL AND excluded.published_at != '' THEN 0 ELSE videos.published_at_approximate END,
     views = COALESCE(excluded.views, videos.views),
     likes = COALESCE(excluded.likes, videos.likes),
@@ -50,7 +50,7 @@ export const DIRECT_VIDEO_INFO_UPSERT_SQL = `
     title_original = CASE WHEN TRIM(COALESCE(excluded.title_original, '')) != '' THEN excluded.title_original ELSE videos.title_original END,
     description = CASE WHEN TRIM(excluded.description) != '' THEN excluded.description ELSE videos.description END,
     thumbnail = CASE WHEN TRIM(excluded.thumbnail) != '' THEN excluded.thumbnail ELSE videos.thumbnail END,
-    published_at = CASE WHEN excluded.published_at IS NOT NULL AND excluded.published_at != '' THEN excluded.published_at ELSE videos.published_at END,
+    published_at = CASE WHEN videos.public_at IS NULL AND excluded.published_at IS NOT NULL AND excluded.published_at != '' THEN excluded.published_at ELSE videos.published_at END,
     published_at_approximate = CASE WHEN excluded.published_at IS NOT NULL AND excluded.published_at != '' THEN 0 ELSE videos.published_at_approximate END,
     live_status = excluded.live_status,
     -- A settled format replaces an unknown one; an unknown one never replaces
@@ -87,7 +87,7 @@ export const CHANNEL_SYNC_VIDEO_UPSERT_SQL = `
       title_original = COALESCE(excluded.title_original, videos.title_original),
       thumbnail = CASE WHEN TRIM(excluded.thumbnail) != '' THEN excluded.thumbnail ELSE videos.thumbnail END,
       published_at = CASE
-        WHEN excluded.published_at IS NULL OR excluded.published_at = '' THEN videos.published_at
+        WHEN videos.public_at IS NOT NULL OR excluded.published_at IS NULL OR excluded.published_at = '' THEN videos.published_at
         WHEN excluded.published_at_approximate = 0 THEN excluded.published_at
         ELSE COALESCE(videos.published_at, excluded.published_at)
       END,

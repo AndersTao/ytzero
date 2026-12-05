@@ -16,7 +16,7 @@ import { fetchVideoInfo, type VideoInfo } from "./youtube";
  * says otherwise (see `playerSaysMembersOnly`), so the pass marks the video
  * then, and the profile's members-only feed setting applies from the start.
  * A video marked this way is asked about again every `MEMBERS_ONLY_RECHECK`
- * and let go once it plays for everyone. A members-only flag from the channel
+ * and let go once it plays for everyone, dated from then (`public_at`). A members-only flag from the channel
  * page's own badge, with no lookup behind it, is never cleared here.
  */
 export const MEMBERS_ONLY_RECHECK = "-6 hours";
@@ -90,8 +90,14 @@ export async function lookUpVideoNoting(
     await noteMembersOnly(videoId);
     if (!marked) log.info("video.members_only_found", { videoId });
   } else if (marked) {
-    await database.prepare("UPDATE videos SET members_only = 0, members_only_seen_at = NULL WHERE video_id = ? AND members_only_seen_at IS NOT NULL").run(videoId);
-    log.info("video.members_only_ended", { videoId });
+    // Out for everyone now: dated today, so the feed lists it among the new
+    // videos rather than back on the day the channel's members got it.
+    const openedAt = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+    await database.prepare(
+      `UPDATE videos SET members_only = 0, members_only_seen_at = NULL, published_at = ?, published_at_approximate = 0, public_at = ?
+       WHERE video_id = ? AND members_only_seen_at IS NOT NULL`
+    ).run(openedAt, openedAt, videoId);
+    log.info("video.members_only_ended", { videoId, openedAt });
   }
   return info;
 }

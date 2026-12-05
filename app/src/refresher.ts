@@ -658,7 +658,7 @@ export async function syncChannelMissingMetadata(channelId: string): Promise<Cha
         ELSE duration
       END,
       published_at = CASE
-        WHEN ? IS NOT NULL AND ? != '' THEN ?
+        WHEN public_at IS NULL AND ? IS NOT NULL AND ? != '' THEN ?
         ELSE published_at
       END,
       published_at_approximate = CASE
@@ -1281,7 +1281,7 @@ const IMPORT_RETRY_MAX_MS = 6 * 60 * 60_000;
 const enrichImportedVideo = database.prepare(`
   UPDATE videos SET
     channel_id = ?, title = ?, description = ?, thumbnail = ?,
-    published_at = COALESCE(?, published_at), duration = ?, views = COALESCE(?, views)
+    published_at = CASE WHEN public_at IS NULL THEN COALESCE(?, published_at) ELSE published_at END, duration = ?, views = COALESCE(?, views)
   WHERE video_id = ?
 `);
 

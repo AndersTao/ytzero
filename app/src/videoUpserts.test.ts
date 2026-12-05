@@ -18,7 +18,7 @@ describe("RSS video upsert", () => {
         views INTEGER,
         likes INTEGER,
         members_only INTEGER NOT NULL DEFAULT 0,
-        members_only_seen_at TEXT,
+        members_only_seen_at TEXT, public_at TEXT,
         is_private INTEGER NOT NULL DEFAULT 0,
         is_unavailable INTEGER NOT NULL DEFAULT 0,
         availability_checked_at TEXT,
@@ -54,7 +54,7 @@ describe("a video a lookup found for members only", () => {
         video_id TEXT PRIMARY KEY, channel_id TEXT, title TEXT, title_original TEXT, description TEXT,
         thumbnail TEXT, published_at TEXT, published_at_approximate INTEGER NOT NULL DEFAULT 0,
         views INTEGER, likes INTEGER, duration TEXT,
-        members_only INTEGER NOT NULL DEFAULT 0, members_only_seen_at TEXT,
+        members_only INTEGER NOT NULL DEFAULT 0, members_only_seen_at TEXT, public_at TEXT,
         is_private INTEGER NOT NULL DEFAULT 0, is_unavailable INTEGER NOT NULL DEFAULT 0,
         availability_checked_at TEXT
       );
@@ -120,7 +120,8 @@ describe("direct video info upsert", () => {
         is_unavailable INTEGER NOT NULL DEFAULT 0,
         availability_checked_at TEXT,
         embeddable INTEGER,
-        is_short INTEGER
+        is_short INTEGER,
+        public_at TEXT
       );
       INSERT INTO videos
         (video_id, channel_id, title, description, thumbnail, live_status, status, duration, external)
@@ -179,7 +180,8 @@ describe("direct video info upsert", () => {
         is_unavailable INTEGER NOT NULL DEFAULT 0,
         availability_checked_at TEXT,
         embeddable INTEGER,
-        is_short INTEGER
+        is_short INTEGER,
+        public_at TEXT
       );
     `);
 
@@ -209,7 +211,7 @@ describe("a title this instance is showing in its own language", () => {
         views INTEGER,
         likes INTEGER,
         members_only INTEGER NOT NULL DEFAULT 0,
-        members_only_seen_at TEXT,
+        members_only_seen_at TEXT, public_at TEXT,
         is_private INTEGER NOT NULL DEFAULT 0,
         is_unavailable INTEGER NOT NULL DEFAULT 0,
         availability_checked_at TEXT
@@ -266,7 +268,7 @@ describe("a channel sync, which sees both titles at once", () => {
         published_at TEXT,
         published_at_approximate INTEGER NOT NULL DEFAULT 0,
         members_only INTEGER NOT NULL DEFAULT 0,
-        members_only_seen_at TEXT,
+        members_only_seen_at TEXT, public_at TEXT,
         views INTEGER,
         likes INTEGER,
         duration TEXT,
