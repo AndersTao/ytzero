@@ -398,7 +398,7 @@ export interface PlaylistInfo {
 }
 
 const playlistCache = new Map<string, { at: number; data: PlaylistInfo[]; complete: boolean }>();
-const MAX_BROWSE_CONTINUATION_PAGES = 50;
+export const MAX_BROWSE_CONTINUATION_PAGES = 50;
 
 function collectChannelPlaylists(data: any, out: PlaylistInfo[], seen: Set<string>) {
   // Legacy markup.
@@ -805,14 +805,14 @@ function collectChannelTabVideos(data: any, out: ScrapedVideo[], seen: Set<strin
   }
 }
 
-/** Scrape a channel tab for uploads or completed livestreams. Full-history
- * pagination is opt-in because the lightweight streams lookup also runs as
- * part of frequent live-status refreshes. */
+/** Asked after each history page: is the rest already known? Given one, a walk that reaches the page cap keeps what it has. */
+export type HistoryStop = (collected: readonly ScrapedVideo[], pageStart: number) => boolean;
+/** Scrape a channel tab. Full-history pagination is opt-in: the first-page lookup runs on every refresh. */
 async function fetchChannelTabVideos(
   channelId: string,
   tab: "videos" | "streams",
   userId?: number,
-  fullHistory = false,
+  fullHistory: boolean | HistoryStop = false,
 ): Promise<ScrapedVideo[]> {
   const language = resolveYouTubeLanguage(userId);
   const url = `https://www.youtube.com/channel/${channelId}/${tab}`;
@@ -833,10 +833,10 @@ async function fetchChannelTabVideos(
     if (requestedTokens.has(token)) throw new Error(`channel ${tab} continuation repeated`);
     requestedTokens.add(token);
     const continuation = await fetchBrowseContinuation(token, config, language);
-    collectChannelTabVideos(continuation, out, seen);
-    token = playlistContinuationToken(continuation);
+    const pageStart = out.length; collectChannelTabVideos(continuation, out, seen);
+    token = typeof fullHistory === "function" && fullHistory(out, pageStart) ? null : playlistContinuationToken(continuation);
   }
-  if (token) throw new Error(`channel ${tab} history exceeded ${MAX_BROWSE_CONTINUATION_PAGES} continuation pages`);
+  if (token && typeof fullHistory !== "function") throw new Error(`channel ${tab} history exceeded ${MAX_BROWSE_CONTINUATION_PAGES} continuation pages`);
   return out;
 }
 
@@ -846,8 +846,8 @@ export async function fetchChannelVideos(channelId: string, userId?: number): Pr
 }
 
 /** Scrape the complete ordinary upload history for a full channel sync. */
-export async function fetchAllChannelVideos(channelId: string, userId?: number): Promise<ScrapedVideo[]> {
-  return fetchChannelTabVideos(channelId, "videos", userId, true);
+export async function fetchAllChannelVideos(channelId: string, userId?: number, stopWhen?: HistoryStop): Promise<ScrapedVideo[]> {
+  return fetchChannelTabVideos(channelId, "videos", userId, stopWhen ?? true);
 }
 
 /** Scrape the first page of current and archived livestreams. */
@@ -856,8 +856,8 @@ export async function fetchChannelStreams(channelId: string, userId?: number): P
 }
 
 /** Scrape the complete livestream history for a full channel sync. */
-export async function fetchAllChannelStreams(channelId: string, userId?: number): Promise<ScrapedVideo[]> {
-  return (await fetchChannelTabVideos(channelId, "streams", userId, true)).map((video) => ({ ...video, isStream: true }));
+export async function fetchAllChannelStreams(channelId: string, userId?: number, stopWhen?: HistoryStop): Promise<ScrapedVideo[]> {
+  return (await fetchChannelTabVideos(channelId, "streams", userId, stopWhen ?? true)).map((video) => ({ ...video, isStream: true }));
 }
 
 export interface SearchResult {

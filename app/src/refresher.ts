@@ -1,5 +1,5 @@
 import { database } from "./database";
-import { classifyIsShort, fetchAllChannelStreams, fetchAllChannelVideos, fetchChannelAbout, fetchChannelFeed, fetchChannelPlaylists, fetchChannelStreams, fetchChannelSubscriberCountFromWatch, fetchChannelVideos, fetchChannelVideosDurations, fetchLiveInfo, fetchPlaylistFeed, fetchPlaylistSnapshot, fetchVideoInfo, fetchVideoPublishedAt, isPrivateVideoError } from "./youtube";
+import { classifyIsShort, fetchChannelAbout, fetchChannelFeed, fetchChannelPlaylists, fetchChannelStreams, fetchChannelSubscriberCountFromWatch, fetchChannelVideos, fetchChannelVideosDurations, fetchLiveInfo, fetchPlaylistFeed, fetchPlaylistSnapshot, fetchVideoInfo, fetchVideoPublishedAt, isPrivateVideoError } from "./youtube";
 import { MetadataCookieFallbackBudget } from "./videoMetadataFallback"; import { isRecordedStream } from "./streamVerification"; import { lookUpVideoNoting, MEMBERS_MARKED_COLUMN, MEMBERS_ONLY_RECHECK_DUE, reopenNoLengthVideosOnce, SCHEDULED_START_PENDING } from "./videoLookupNotes";
 import { applyAutoTags } from "./autotags";
 import { applyPlaylistRulesToVideo } from "./userPlaylists";
@@ -20,6 +20,7 @@ import { channelSyncJobIsRunning } from "./channelSyncRuntime"; import { channel
 import { isYouTubeRateLimitError, isYouTubeRefusalError } from "./youtubeRateLimit";
 import { CHANNEL_SYNC_VIDEO_UPSERT_SQL, localisedTitleUpdates, RSS_VIDEO_UPSERT_SQL } from "./videoUpserts";
 import { syncChannelVideoAvailability } from "./videoAvailabilitySync";
+import { fetchChannelHistory } from "./channelHistory";
 import { isYouTubeRefusal, videoInfoRefusalQuiet, YouTubeRefusingError } from "./youtubeRefusalQuiet";
 import { inferIsShortFromMetadata, shortCheckRetryInterval } from "./shortClassification";
 const upsertVideo = refilteringWrites(database.prepare(RSS_VIDEO_UPSERT_SQL)); // a changed title is filtered again
@@ -826,10 +827,8 @@ async function runChannelSync(channelId: string, userId?: number): Promise<Chann
     return { videos: [], channelTitle: "", channelId };
   });
   if (rateLimited) return { added: 0, rateLimited: true };
-  // Full histories can require many continuation requests. Keep the two tabs
-  // sequential so one sync does not run parallel request chains into YouTube.
-  const scraped = await fetchAllChannelVideos(channelId, userId);
-  const streams = await fetchAllChannelStreams(channelId, userId);
+  // Walked back only as far as is new: see channelHistory.
+  const { videos: scraped, streams } = await fetchChannelHistory(channelId, userId);
   // A stream can occasionally also be listed in /videos. Keep one copy while
   // retaining the dedicated /streams results that are otherwise invisible.
   const scrapedVideos = [...new Map([...scraped, ...streams].map((v) => [v.videoId, v])).values()];

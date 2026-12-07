@@ -99,6 +99,50 @@ describe("YouTube channel video history", () => {
     expect(requests).toBe(2);
   });
 
+  test("keeps what a walk with a stop found when it reaches the page cap", async () => {
+    // Endless history: every page offers one more. A plain full walk fails at
+    // the cap; one that can be told where to stop keeps the pages it fetched.
+    const initial = {
+      videoRenderer: videoRenderer("capped00000", "Initial"),
+      continuationItemRenderer: { continuationEndpoint: { continuationCommand: { token: "capped-1" } } },
+    };
+    const html = `ytInitialData = ${JSON.stringify(initial)}; "INNERTUBE_API_KEY":"key","INNERTUBE_CONTEXT_CLIENT_VERSION":"1.0"`;
+    let requests = 0;
+    globalThis.fetch = (async () => {
+      const page = requests++;
+      if (page === 0) return new Response(html);
+      return new Response(JSON.stringify({
+        videoRenderer: videoRenderer(`capped${String(page).padStart(5, "0")}`, "Older"),
+        continuationItemRenderer: { continuationEndpoint: { continuationCommand: { token: `capped-${page + 1}` } } },
+      }));
+    }) as unknown as typeof fetch;
+
+    await expect(fetchAllChannelVideos("UC_channel_capped_test")).rejects.toThrow("exceeded 50 continuation pages");
+    requests = 0;
+    const kept = await fetchAllChannelVideos("UC_channel_capped_test", undefined, () => false);
+    expect(kept).toHaveLength(51);
+    expect(requests).toBe(51);
+  });
+
+  test("stops when the stop says the rest is known", async () => {
+    const initial = {
+      videoRenderer: videoRenderer("stopped0000", "Initial"),
+      continuationItemRenderer: { continuationEndpoint: { continuationCommand: { token: "stopped-1" } } },
+    };
+    const html = `ytInitialData = ${JSON.stringify(initial)}; "INNERTUBE_API_KEY":"key","INNERTUBE_CONTEXT_CLIENT_VERSION":"1.0"`;
+    let requests = 0;
+    globalThis.fetch = (async () => requests++ === 0
+      ? new Response(html)
+      : new Response(JSON.stringify({
+        videoRenderer: videoRenderer(`stopped${String(requests).padStart(4, "0")}`, "Older"),
+        continuationItemRenderer: { continuationEndpoint: { continuationCommand: { token: `stopped-${requests}` } } },
+      }))) as unknown as typeof fetch;
+
+    const videos = await fetchAllChannelVideos("UC_channel_stopped_test", undefined, (collected) => collected.length >= 3);
+    expect(videos).toHaveLength(3);
+    expect(requests).toBe(3);
+  });
+
   test("rejects a successful response without channel data", async () => {
     globalThis.fetch = (async () => new Response("<html>unexpected layout</html>")) as unknown as typeof fetch;
 

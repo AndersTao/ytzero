@@ -14,6 +14,28 @@ import { isYouTubeRefusal } from "./youtubeRefusalQuiet";
 const AVAILABILITY_CANDIDATE_SCAN = 100;
 const AVAILABILITY_CHECK_LIMIT = 12;
 
+/*
+ * How long a video's last check is good for, by the video's age.
+ *
+ * Every refresh of a channel checks up to twelve videos the channel page no
+ * longer shows, and the scan walks back as far as it must to find twelve that
+ * are due. With one day for everything, that walk reached the whole library:
+ * about 22,000 videos asked about every day, nearly all of them years old.
+ * Uploads are taken down or made private mostly while they are new, so new
+ * videos are asked about daily and the old ones rarely. A deleted video from
+ * years ago now leaves the list within three months rather than a day.
+ */
+export const AVAILABILITY_RECHECK: ReadonlyArray<{ newerThan: string | null; every: string }> = [
+  { newerThan: "-7 days", every: "-1 day" },
+  { newerThan: "-30 days", every: "-7 days" },
+  { newerThan: "-365 days", every: "-30 days" },
+  { newerThan: null, every: "-90 days" },
+];
+
+const AVAILABILITY_DUE = `AND (availability_checked_at IS NULL OR ${AVAILABILITY_RECHECK.map(({ newerThan, every }) => newerThan
+  ? `(COALESCE(published_at, created_at) >= datetime('now', '${newerThan}') AND availability_checked_at <= datetime('now', '${every}'))`
+  : `availability_checked_at <= datetime('now', '${every}')`).join(" OR ")})`;
+
 export type VideoAvailabilityCheck = "available" | "deleted" | "private" | "unknown";
 
 export interface VideoAvailabilityAnswer {
@@ -78,14 +100,13 @@ export interface ChannelAvailabilitySyncResult {
   skipped: number;
 }
 
-export async function syncChannelVideoAvailability(
+/** The videos this pass would ask about, newest first. */
+export async function availabilityCandidates(
   channelId: string,
   remotelySeenVideoIds: ReadonlySet<string>,
   options: { force?: boolean } = {},
-): Promise<ChannelAvailabilitySyncResult> {
-  const dueFilter = options.force
-    ? ""
-    : "AND (availability_checked_at IS NULL OR availability_checked_at <= datetime('now', '-1 day'))";
+): Promise<{ video_id: string; title: string; title_original: string | null }[]> {
+  const dueFilter = options.force ? "" : AVAILABILITY_DUE;
   const rows = await database.prepare(`
     SELECT video_id, title, title_original FROM videos
     WHERE channel_id = ? AND is_private = 0 AND is_unavailable = 0
@@ -93,9 +114,17 @@ export async function syncChannelVideoAvailability(
     ORDER BY COALESCE(published_at, created_at) DESC, video_id DESC
     LIMIT ?
   `).all(channelId, AVAILABILITY_CANDIDATE_SCAN) as { video_id: string; title: string; title_original: string | null }[];
-  const candidates = rows
+  return rows
     .filter((row) => !remotelySeenVideoIds.has(row.video_id))
     .slice(0, AVAILABILITY_CHECK_LIMIT);
+}
+
+export async function syncChannelVideoAvailability(
+  channelId: string,
+  remotelySeenVideoIds: ReadonlySet<string>,
+  options: { force?: boolean } = {},
+): Promise<ChannelAvailabilitySyncResult> {
+  const candidates = await availabilityCandidates(channelId, remotelySeenVideoIds, options);
   const markChecked = database.prepare("UPDATE videos SET availability_checked_at = datetime('now') WHERE video_id = ?");
   const markPrivate = database.prepare(`
     UPDATE videos SET is_private = 1, availability_checked_at = datetime('now'),
