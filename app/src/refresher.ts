@@ -16,7 +16,7 @@ import { publishAppEventSoon } from "./appEvents";
 import { configuredTimeZone } from "./timeZone";
 import { manualScheduleIsDue, nextScheduleOccurrenceMs, parseManualRefreshSchedule } from "./channelRefreshSchedule";
 import { liveStatusChanged, resolveActiveLivestreams, type StoredLiveStatus } from "./liveStatus";
-import { channelSyncJobIsRunning } from "./channelSyncRuntime";
+import { channelSyncJobIsRunning } from "./channelSyncRuntime"; import { channelIsLiveChecked, LIVE_CHECKED_CHANNEL, settleUncheckedStreamsWhenDue } from "./liveChecks";
 import { isYouTubeRateLimitError, isYouTubeRefusalError } from "./youtubeRateLimit";
 import { CHANNEL_SYNC_VIDEO_UPSERT_SQL, localisedTitleUpdates, RSS_VIDEO_UPSERT_SQL } from "./videoUpserts";
 import { syncChannelVideoAvailability } from "./videoAvailabilitySync";
@@ -953,7 +953,7 @@ async function runChannelSync(channelId: string, userId?: number): Promise<Chann
 
   // Mark a just-synced current stream immediately, rather than waiting for
   // the periodic live-status refresh before it can appear on the channel page.
-  if (!rateLimited) {
+  if (!rateLimited && await channelIsLiveChecked(channelId)) {
     try {
       await refreshLiveStatus(channelId, { userId });
     } catch (error) {
@@ -1421,7 +1421,7 @@ export async function refreshAll(options: { force?: boolean; manualOnly?: boolea
       try {
         const r = await refreshChannel(channelId);
         added += r.added;
-        if (await refreshLiveStatus(channelId, { notify: false })) liveChanged = true;
+        if (await channelIsLiveChecked(channelId) && await refreshLiveStatus(channelId, { notify: false })) liveChanged = true;
         await markSucceeded.run(channelId);
       } catch (e) {
         const error = e instanceof Error ? e.message : String(e);
@@ -1485,7 +1485,7 @@ export async function refreshAllLiveStatuses(): Promise<void> {
       FROM channels c
       WHERE c.channel_id IN (SELECT channel_id FROM user_channels WHERE followed = 1)
         AND c.external = 0
-        AND c.manual_status = 'active'
+        AND c.manual_status = 'active' AND ${LIVE_CHECKED_CHANNEL}
       ORDER BY priority ASC, c.channel_id ASC
     `).all() as { channel_id: string; priority: number }[];
 
@@ -1505,7 +1505,7 @@ export async function refreshAllLiveStatuses(): Promise<void> {
       }
       await Bun.sleep(800);
     }
-    if (changed) publishAppEventSoon("live", 1_200);
+    if (await settleUncheckedStreamsWhenDue()) changed = true; if (changed) publishAppEventSoon("live", 1_200);
     log.info("live.refresh_complete", { channels: channels.length, errors, ms: Date.now() - startedAt });
   } finally {
     liveRefreshing = false;

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { CalendarClock, LoaderCircle } from "lucide-react";
 import { api, type Channel, type ChannelManualStatus, type ChannelShortsFeedVisibility, type MembersOnlyVisibility } from "../../api";
-import { setChannelLiveFeedVisibility, type ChannelLiveFeedVisibility } from "../../channelLiveFeedApi";
+import { setChannelLiveChecks, setChannelLiveFeedVisibility, type ChannelLiveFeedVisibility } from "../../channelLiveFeedApi";
 import { resolvePlaybackSpeeds } from "../../../../shared/playbackSpeeds";
 import { SUBTITLE_LANGUAGES } from "../../subtitleLanguages";
 import { useI18n } from "../../i18n";
@@ -20,6 +20,7 @@ interface ChannelSettingsDraft {
   membersOnly: MembersOnlyVisibility;
   shorts: ChannelShortsFeedVisibility;
   live: ChannelLiveFeedVisibility;
+  liveChecks: "off" | "on";
   notifications: NotificationMode;
 }
 
@@ -35,6 +36,7 @@ function draftFromChannel(channel: Channel): ChannelSettingsDraft {
     membersOnly: channel.members_only_visibility ?? "default",
     shorts: channel.shorts_feed_visibility ?? "default",
     live: channel.live_feed_visibility ?? "default",
+    liveChecks: channel.live_checks ? "on" : "off",
     notifications: "default",
   };
 }
@@ -47,6 +49,7 @@ export function hasCustomChannelSettings(channel: Channel): boolean {
     || (channel.members_only_visibility ?? "default") !== "default"
     || (channel.shorts_feed_visibility ?? "default") !== "default"
     || (channel.live_feed_visibility ?? "default") !== "default"
+    || channel.live_checks === true
     || schedule.refresh_schedule_days != null
     || schedule.refresh_schedule_time != null;
 }
@@ -127,6 +130,9 @@ export default function ChannelSettingsDialog({ channel, open, onOpenChange, onS
       }
       if (loadedChannel?.followed !== 0 && draft.live !== initial.live) {
         requests.push(setChannelLiveFeedVisibility(channel.channel_id, draft.live));
+      }
+      if (loadedChannel?.followed !== 0 && draft.liveChecks !== initial.liveChecks) {
+        requests.push(setChannelLiveChecks(channel.channel_id, draft.liveChecks === "on"));
       }
       if (loadedChannel?.followed !== 0 && draft.notifications !== initial.notifications) {
         requests.push(api.updateNotificationSource("channel", channel.channel_id, draft.notifications === "default" ? null : draft.notifications === "on"));
@@ -246,6 +252,19 @@ export default function ChannelSettingsDialog({ channel, open, onOpenChange, onS
                 { value: "hidden", label: t("channelLiveFeedHidden") },
               ]}
               onChange={(live) => setDraft((current) => current && ({ ...current, live }))}
+            />
+          </SettingRow>
+          <SettingRow label={t("channelLiveChecks")} description={t("channelLiveChecksHint")}>
+            <SelectMenu
+              floating
+              disabled={!followed}
+              label={t("channelLiveChecks")}
+              value={draft.liveChecks}
+              options={[
+                { value: "off", label: t("channelLiveChecksOff") },
+                { value: "on", label: t("channelLiveChecksOn") },
+              ]}
+              onChange={(liveChecks) => setDraft((current) => current && ({ ...current, liveChecks }))}
             />
           </SettingRow>
           <SettingRow label={t("channelRefreshSchedule")} description={t("channelRefreshScheduleHint")}>
