@@ -18,4 +18,15 @@ export function registerChannelLiveFeedRoutes(api: Hono<any>): void {
     ).run(c.get("userId") as number, c.req.param("id"), visibility);
     return c.json({ ok: true, visibility });
   });
+
+  // Per profile: ask this channel every few minutes whether it is live (see liveChecks.ts).
+  api.put("/channels/:id/live-checks", async (c) => {
+    const { enabled } = await c.req.json<{ enabled: unknown }>();
+    if (typeof enabled !== "boolean") return c.json({ error: "enabled must be true or false" }, 400);
+    await database.prepare(
+      `INSERT INTO user_channels (user_id, channel_id, followed, live_checks) VALUES (?, ?, 0, ?)
+       ON CONFLICT(user_id, channel_id) DO UPDATE SET live_checks = excluded.live_checks`
+    ).run(c.get("userId") as number, c.req.param("id"), enabled ? 1 : 0);
+    return c.json({ ok: true, enabled });
+  });
 }
