@@ -72,5 +72,14 @@ history = await fetchChannelHistory("UChistory");
 assert.equal(history.videos.length, 160);
 assert.equal(browseRequests, 2);
 
+// --- A channel's playlists add only what is new; a followed playlist adds all. ---
+const { videosWorthImporting } = await import("../src/channelPlaylistImport");
+const now = Date.now();
+const dates = new Map([["fresh_new", new Date(now - 3 * 86_400_000).toISOString()], ["stale_new", new Date(now - 400 * 86_400_000).toISOString()]]);
+const playlist = [{ videoId: pages[0][0] }, { videoId: "fresh_new" }, { videoId: "stale_new" }, { videoId: "undated_new" }];
+const kept = await videosWorthImporting(playlist, (id) => dates.get(id), true, now);
+assert.deepEqual(kept.map((v) => v.videoId), [pages[0][0], "fresh_new"]);
+assert.equal((await videosWorthImporting(playlist, (id) => dates.get(id), false, now)).length, 4);
+
 writeSync(1, "RESULT background calls verified\n");
 process.exit(0);
