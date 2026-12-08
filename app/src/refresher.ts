@@ -20,7 +20,7 @@ import { channelSyncJobIsRunning } from "./channelSyncRuntime"; import { channel
 import { isYouTubeRateLimitError, isYouTubeRefusalError } from "./youtubeRateLimit";
 import { CHANNEL_SYNC_VIDEO_UPSERT_SQL, localisedTitleUpdates, RSS_VIDEO_UPSERT_SQL } from "./videoUpserts";
 import { syncChannelVideoAvailability } from "./videoAvailabilitySync";
-import { fetchChannelHistory } from "./channelHistory";
+import { fetchChannelHistory } from "./channelHistory"; import { videosWorthImporting } from "./channelPlaylistImport";
 import { isYouTubeRefusal, videoInfoRefusalQuiet, YouTubeRefusingError } from "./youtubeRefusalQuiet";
 import { inferIsShortFromMetadata, shortCheckRetryInterval } from "./shortClassification";
 const upsertVideo = refilteringWrites(database.prepare(RSS_VIDEO_UPSERT_SQL)); // a changed title is filtered again
@@ -257,7 +257,7 @@ const ensureChannel = database.prepare(`
  * duplicates. New videos get the same tagging/rule treatment as RSS uploads.
  * The channel row is created (as external) when not already present.
  */
-export async function importPlaylistVideos(playlistId: string, force = false, userId?: number): Promise<{ added: number; channelId: string }> {
+export async function importPlaylistVideos(playlistId: string, force = false, userId?: number, recentOnly = false): Promise<{ added: number; channelId: string }> {
   const feed = await fetchPlaylistFeed(playlistId, force, userId);
   if (!feed.channelId) return { added: 0, channelId: "" };
   const snapshot = await fetchPlaylistSnapshot(playlistId, force, userId).catch((error) => {
@@ -272,6 +272,7 @@ export async function importPlaylistVideos(playlistId: string, force = false, us
     };
   });
   const richById = new Map(feed.videos.map((video) => [video.videoId, video]));
+  const videos = await videosWorthImporting(snapshot.videos, (videoId) => richById.get(videoId)?.publishedAt, recentOnly); // see channelPlaylistImport
 
   await ensureChannel.run(feed.channelId, feed.channelTitle, `https://www.youtube.com/channel/${feed.channelId}`);
   await ensureChannelPlaylist(playlistId, feed.channelId);
@@ -319,15 +320,15 @@ export async function importPlaylistVideos(playlistId: string, force = false, us
       }
     }
   });
-  await importAll(snapshot.videos);
+  await importAll(videos);
   for (const entry of tagRuleMatches) await notifyTagRuleMatches(entry.videoId, entry.matches);
-  const discoveredVideoIds = await savePlaylistMemberships(playlistId, snapshot.videos.map((video) => video.videoId), snapshot.complete);
+  const discoveredVideoIds = await savePlaylistMemberships(playlistId, videos.map((video) => video.videoId), snapshot.complete);
   const notificationsCreated = await notifyFollowedPlaylistVideos(playlistId, discoveredVideoIds);
   await database.prepare("UPDATE channel_playlists SET last_synced_at = datetime('now'), sync_attempted_at = datetime('now') WHERE playlist_id = ?").run(playlistId);
 
   // Playlist snapshots already include durations, so settle the free cases
   // immediately. Persisted backoff bounds the remaining network checks.
-  backfillShorts(snapshot.videos.map((v) => v.videoId)).catch((error) => {
+  backfillShorts(videos.map((v) => v.videoId)).catch((error) => {
     log.warn("playlist.shorts_backfill_failed", { playlistId, error: error instanceof Error ? error.message : String(error) });
   });
   if (added > 0) {
@@ -926,7 +927,7 @@ async function runChannelSync(channelId: string, userId?: number): Promise<Chann
       const playlists = allPlaylists.slice(0, MAX_SYNC_PLAYLISTS);
       for (let i = 0; i < playlists.length; i++) {
         try {
-          const r = await importPlaylistVideos(playlists[i].playlistId, false, userId);
+          const r = await importPlaylistVideos(playlists[i].playlistId, false, userId, true);
           added += r.added;
           playlistsScanned++;
         } catch (e) {
