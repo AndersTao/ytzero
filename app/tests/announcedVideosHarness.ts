@@ -45,5 +45,15 @@ const ordinary = await row("ordinary001");
 assert.equal(ordinary.members_only, 0);
 assert.equal(ordinary.members_only_seen_at, null);
 
+// YouTube also pushes edits to old uploads: one the library lacks stays out.
+const oldUpload = { ...watchPage("oldupload01", { status: "OK" }), publishedAt: "2019-05-01T10:00:00+00:00" };
+const oldStream = { ...watchPage("oldstream01", { status: "OK" }), publishedAt: "2019-05-01T10:00:00+00:00", liveStatus: "upcoming" as const };
+const pushedOld = await addAnnouncedVideos("UCkitchen", ["oldupload01", "oldstream01"], {
+  fetchInfo: async (videoId) => (videoId === "oldupload01" ? oldUpload : oldStream),
+  classifyShort: async () => false,
+});
+assert.deepEqual(pushedOld, ["oldstream01"]);
+assert.equal(await database.prepare("SELECT 1 FROM videos WHERE video_id = 'oldupload01'").get(), null);
+
 writeSync(1, "RESULT pushed members-first uploads marked\n");
 process.exit(0);

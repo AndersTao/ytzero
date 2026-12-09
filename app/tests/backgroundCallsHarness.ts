@@ -56,23 +56,14 @@ await database.prepare("INSERT INTO channels(channel_id,title) VALUES('UChistory
 const insertKnown = database.prepare("INSERT INTO videos(video_id,channel_id,title) VALUES(?, 'UChistory', ?)");
 for (const id of [...firstPage, ...pages.flat()]) await insertKnown.run(id, id);
 
-// Never walked to the end: every page is fetched, however much is known.
-let history = await fetchChannelHistory("UChistory");
-assert.equal(history.videos.length, 190);
-assert.equal(browseRequests, 3);
-assert.equal(history.recentOnly, false);
-
-// Walked to the end before: the first page already known in full ends the walk.
-await database.prepare("UPDATE channels SET last_full_synced_at = datetime('now') WHERE channel_id = 'UChistory'").run();
+// The first page already known in full ends the walk.
 browseRequests = 0;
-history = await fetchChannelHistory("UChistory");
+let history = await fetchChannelHistory("UChistory");
 assert.equal(history.videos.length, 130);
 assert.equal(browseRequests, 1);
 
-assert.equal(history.recentOnly, true);
-
-// An old upload the library no longer has does not hold up the walk: it is
-// not going to be added back.
+// An old upload the library lacks does not hold up the walk, and is not
+// brought back.
 await database.prepare("DELETE FROM videos WHERE video_id = ?").run(pages[0][5]);
 published.set(pages[0][5], "3 years ago");
 browseRequests = 0;
@@ -88,6 +79,16 @@ browseRequests = 0;
 history = await fetchChannelHistory("UChistory");
 assert.equal(history.videos.length, 160);
 assert.equal(browseRequests, 2);
+
+// A channel new to the library: its old uploads stay out, and the walk stops
+// once it has seen the floor.
+await database.prepare("DELETE FROM videos WHERE channel_id = 'UChistory'").run();
+published.set(firstPage[0], "1 day ago");
+browseRequests = 0;
+history = await fetchChannelHistory("UChistory");
+assert.deepEqual(history.videos.map((v) => v.videoId).sort(), [firstPage[0], pages[0][5]].sort());
+assert.equal(browseRequests, 2);
+await insertKnown.run(pages[0][0], pages[0][0]);
 
 // --- A channel's playlists add only what is new; a followed playlist adds all. ---
 const { videosWorthImporting } = await import("../src/channelPlaylistImport");

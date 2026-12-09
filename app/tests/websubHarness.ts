@@ -35,7 +35,7 @@ websub.setWebSubDirectAdder((channelId, videoIds) => addAnnouncedVideos(channelI
     return {
       videoId, title: "Straight from the watch page", channelId: videoId === "otherchanne" ? "UC" + "o".repeat(22) : channelId,
       channelTitle: "Test", description: "", thumbnail: "https://i.ytimg.com/vi/x/hq.jpg", viewCount: 1,
-      publishedAt: "2026-11-17T10:00:00+00:00", duration: "PT12M",
+      publishedAt: new Date(Date.now() - 86_400_000).toISOString(), duration: "PT12M",
       // The first upload is a stream announced for later, which the feed cannot tell.
       liveStatus: videoId === "abcdefghijk" ? "upcoming" : "none", playableInEmbed: true,
     };
