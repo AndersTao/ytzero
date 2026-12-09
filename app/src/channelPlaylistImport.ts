@@ -1,7 +1,8 @@
+import { RECENT_UPLOAD_WINDOW_MS } from "./channelHistory";
 import { database } from "./database";
 
 /** How new a video found only through a channel's playlist must be to be added. */
-export const PLAYLIST_NEW_VIDEO_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+export const PLAYLIST_NEW_VIDEO_WINDOW_MS = RECENT_UPLOAD_WINDOW_MS;
 
 const KNOWN_LOOKUP_CHUNK = 500;
 
