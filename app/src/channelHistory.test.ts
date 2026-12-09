@@ -8,46 +8,39 @@ import type { ScrapedVideo } from "./youtube";
 const scraped = (...ids: string[]) => ids.map((videoId) => ({ videoId }) as ScrapedVideo);
 
 describe("where a channel history walk stops", () => {
-  const stop = stopAtKnownHistory(new Set(["a", "b", "c", "d"]), 3);
-
-  test("not before the floor has been seen", () => {
-    expect(stop(scraped("a", "b"), 1)).toBe(false);
-  });
-
-  test("at a page that is known in full", () => {
-    expect(stop(scraped("x", "a", "b"), 1)).toBe(true);
-  });
-
-  test("not at a page with anything new on it", () => {
-    expect(stop(scraped("a", "b", "new"), 1)).toBe(false);
-  });
-
-  test("not at a page that added nothing", () => {
-    expect(stop(scraped("a", "b", "c"), 3)).toBe(false);
-  });
-});
-
-describe("a channel whose history is settled", () => {
   const now = Date.parse("2026-12-09T12:00:00Z");
   const dated = (videoId: string, daysAgo: number | null, isLive = false) =>
     ({ videoId, publishedAt: daysAgo === null ? null : new Date(now - daysAgo * 86_400_000).toISOString(), isLive }) as ScrapedVideo;
+  const stop = stopAtKnownHistory(new Set(["a", "b", "c", "d"]), 3, now);
 
-  test("adds only uploads from the last month, and anything live", () => {
-    expect(isRecentUpload(dated("x", 3), now)).toBe(true);
-    expect(isRecentUpload(dated("x", 400), now)).toBe(false);
-    expect(isRecentUpload(dated("x", null), now)).toBe(false);
-    expect(isRecentUpload(dated("x", null, true), now)).toBe(true);
+  test("not before the floor has been seen", () => {
+    expect(stop([dated("a", 1), dated("b", 1)], 1)).toBe(false);
   });
 
-  test("stops at a page of old uploads it does not have", () => {
-    const stop = stopAtKnownHistory(new Set(["a"]), 1, true, now);
+  test("at a page that is known in full", () => {
+    expect(stop([dated("x", 1), dated("a", 1), dated("b", 1)], 1)).toBe(true);
+  });
+
+  test("not at a page with a recent upload it lacks", () => {
+    expect(stop([dated("a", 1), dated("b", 1), dated("new", 2)], 1)).toBe(false);
+  });
+
+  test("at a page whose uploads it lacks are all old", () => {
     expect(stop([dated("a", 1), dated("old", 900), dated("undated", null)], 1)).toBe(true);
-    expect(stop([dated("a", 1), dated("old", 900), dated("fresh", 2)], 1)).toBe(false);
   });
 
-  test("walks on past old uploads when the history is not settled", () => {
-    expect(stopAtKnownHistory(new Set(["a"]), 1, false, now)([dated("a", 1), dated("old", 900)], 1)).toBe(false);
+  test("not at a page that added nothing", () => {
+    expect(stop([dated("a", 1), dated("b", 1), dated("c", 1)], 3)).toBe(false);
   });
+});
+
+test("only uploads from the last month, and anything live, are new", () => {
+  const now = Date.parse("2026-12-09T12:00:00Z");
+  const ago = (days: number) => new Date(now - days * 86_400_000).toISOString();
+  expect(isRecentUpload({ publishedAt: ago(3) }, now)).toBe(true);
+  expect(isRecentUpload({ publishedAt: ago(400) }, now)).toBe(false);
+  expect(isRecentUpload({ publishedAt: null }, now)).toBe(false);
+  expect(isRecentUpload({ publishedAt: null, isLive: true }, now)).toBe(true);
 });
 
 test("background calls: availability by age and history walks", async () => {

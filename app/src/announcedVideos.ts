@@ -9,6 +9,7 @@ import { persistDirectVideoInfo } from "./videoInfoPersistence";
 import { noteMembersOnly } from "./videoLookupNotes";
 import { fetchVideoInfo, type VideoInfo } from "./youtube";
 import { isYouTubeRateLimitError, isYouTubeRefusalError } from "./youtubeRateLimit";
+import { isRecentUpload } from "./channelHistory";
 
 const videoExists = database.prepare("SELECT 1 FROM videos WHERE video_id = ?");
 
@@ -75,6 +76,11 @@ export async function addAnnouncedVideos(channelId: string, videoIds: string[], 
       await persistDirectVideoInfo(info);
       await noteMembership(info);
       if (info.liveStatus !== "none") log.info("websub.live_status_settled", { channelId, videoId, liveStatus: info.liveStatus });
+      continue;
+    }
+    // New uploads only (see channelHistory): YouTube also pushes edits to old ones.
+    if (info.liveStatus !== "live" && info.liveStatus !== "upcoming" && info.publishedAt && !isRecentUpload(info)) {
+      log.info("websub.old_video_skipped", { channelId, videoId, publishedAt: info.publishedAt });
       continue;
     }
     await persistDirectVideoInfo(info);

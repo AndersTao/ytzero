@@ -20,7 +20,7 @@ import { channelSyncJobIsRunning } from "./channelSyncRuntime"; import { channel
 import { isYouTubeRateLimitError, isYouTubeRefusalError } from "./youtubeRateLimit";
 import { CHANNEL_SYNC_VIDEO_UPSERT_SQL, localisedTitleUpdates, RSS_VIDEO_UPSERT_SQL } from "./videoUpserts";
 import { syncChannelVideoAvailability } from "./videoAvailabilitySync";
-import { fetchChannelHistory } from "./channelHistory"; import { videosWorthImporting } from "./channelPlaylistImport";
+import { fetchChannelHistory, isRecentUpload } from "./channelHistory"; import { videosWorthImporting } from "./channelPlaylistImport";
 import { isYouTubeRefusal, videoInfoRefusalQuiet, YouTubeRefusingError } from "./youtubeRefusalQuiet";
 import { inferIsShortFromMetadata, shortCheckRetryInterval } from "./shortClassification";
 const upsertVideo = refilteringWrites(database.prepare(RSS_VIDEO_UPSERT_SQL)); // a changed title is filtered again
@@ -392,7 +392,7 @@ export async function refreshChannel(channelId: string, userId?: number): Promis
 
   let added = 0; const discoveredVideoIds: string[] = [];
   for (const v of feed.videos) {
-    const isNew = !await videoExists.get(v.videoId);
+    const isNew = !await videoExists.get(v.videoId); if (isNew && !isRecentUpload(v)) continue; // new uploads only: see channelHistory
     await upsertVideo.run(v.videoId, channelId, v.title, v.title, v.description, v.thumbnail, v.publishedAt, v.views, v.likes);
     if (isNew) {
       await notifyTagRuleMatches(v.videoId, await applyAutoTags(v.videoId, v.title, v.description));
@@ -892,7 +892,7 @@ async function runChannelSync(channelId: string, userId?: number): Promise<Chann
     const alreadySeen = seen.has(v.videoId);
     seen.add(v.videoId);
     if (alreadySeen) continue;
-    const isNew = !await videoExists.get(v.videoId);
+    const isNew = !await videoExists.get(v.videoId); if (isNew && !isRecentUpload(v)) continue; // new uploads only
     await upsertVideo.run(v.videoId, channelId, v.title, v.title, v.description, v.thumbnail, v.publishedAt, v.views, v.likes);
     if (isNew) {
       await notifyTagRuleMatches(v.videoId, await applyAutoTags(v.videoId, v.title, v.description));
