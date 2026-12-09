@@ -29,7 +29,11 @@ assert.deepEqual((await availabilityCandidates("UCages", new Set(["week_due"])))
 assert.equal((await availabilityCandidates("UCages", new Set(), { force: true })).length, 9);
 
 // --- Channel history: walked back only as far as is new. ---
-const renderer = (videoId: string) => ({ videoRenderer: { videoId, title: { simpleText: videoId }, lengthText: { simpleText: "1:00" } } });
+const published = new Map<string, string>();
+const renderer = (videoId: string) => ({ videoRenderer: {
+  videoId, title: { simpleText: videoId }, lengthText: { simpleText: "1:00" },
+  ...(published.has(videoId) ? { publishedTimeText: { simpleText: published.get(videoId) } } : {}),
+} });
 const ids = (prefix: string, from: number, count: number) => Array.from({ length: count }, (_, i) => `${prefix}${String(from + i).padStart(8, "0")}`);
 const firstPage = ids("v", 0, 100);
 const pages = [ids("v", 100, 30), ids("v", 130, 30), ids("v", 160, 30)];
@@ -56,6 +60,7 @@ for (const id of [...firstPage, ...pages.flat()]) await insertKnown.run(id, id);
 let history = await fetchChannelHistory("UChistory");
 assert.equal(history.videos.length, 190);
 assert.equal(browseRequests, 3);
+assert.equal(history.recentOnly, false);
 
 // Walked to the end before: the first page already known in full ends the walk.
 await database.prepare("UPDATE channels SET last_full_synced_at = datetime('now') WHERE channel_id = 'UChistory'").run();
@@ -64,9 +69,21 @@ history = await fetchChannelHistory("UChistory");
 assert.equal(history.videos.length, 130);
 assert.equal(browseRequests, 1);
 
-// Something new on a continuation page: the walk goes on past it, and stops
-// at the next page it knows in full.
+assert.equal(history.recentOnly, true);
+
+// An old upload the library no longer has does not hold up the walk: it is
+// not going to be added back.
 await database.prepare("DELETE FROM videos WHERE video_id = ?").run(pages[0][5]);
+published.set(pages[0][5], "3 years ago");
+browseRequests = 0;
+history = await fetchChannelHistory("UChistory");
+assert.equal(history.videos.length, 129);
+assert.ok(!history.videos.some((v) => v.videoId === pages[0][5]));
+assert.equal(browseRequests, 1);
+
+// Something recent on a continuation page: the walk goes on past it, and
+// stops at the next page it knows in full.
+published.set(pages[0][5], "2 days ago");
 browseRequests = 0;
 history = await fetchChannelHistory("UChistory");
 assert.equal(history.videos.length, 160);
