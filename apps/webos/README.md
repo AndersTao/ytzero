@@ -29,18 +29,23 @@ Sådan hænger det sammen:
    titlen over en bjælke delt i kapitler: Ned går til det næste, Op til starten
    af det, der spiller (eller til det forrige, hvis det lige er begyndt). Afspilningen fortsætter, hvor man slap, og
    fremskridt gemmes.
-   Øverst står "Fortsæt med at se". Hold OK nede på en video for at få en
-   menu med "Markér som set" og "Afvis". Op fra øverste række går til
-   stedknappen øverst til venstre (Main), og Højre derfra til profil og
-   "Opdater". Talknapperne virker stadig som genveje
-   (1 afviser, 2 markerer som set, 3 opdaterer), men vises ikke. Farveknapperne
-   bruges ikke, fordi LG-TV'et selv fanger dem (billed- og
-   energiindstillinger).
-   Stedknappen øverst til venstre går til de samme steder som
-   Apple TV-appen: Main, Anbefalinger, Shorts (en række lodrette kort pr. dag),
-   Planlagt (Venstre/Højre på en række vælger I dag, I aften, I morgen,
-   I morgen aften, Weekend eller X for at fjerne den) og profilens playlister.
-   Back fra et af dem går til Main.
+   Undertekster er altid slået fra, når en video starter, også selvom YouTube
+   husker et sprog. Sæt videoen på pause, så står knappen
+   "Undertekster: Fra" under tidslinjen: Ned går til den, OK slår
+   underteksterne til (dansk, ellers engelsk) eller fra igen, og Op går tilbage.
+   Siden er sat op som Apple TV-appen. Øverst står "Fortsæt med at se". Hold OK
+   nede på en video for at få en menu med "Markér som set" og "Afvis".
+   Øverst til venstre står en knap med stedets ikon og navn. Op fra øverste
+   række åbner sidemenuen til venstre med profilen (skift eller tilføj profil)
+   og "Opdater" øverst. Under dem kommer stederne: Main, Anbefalinger, Shorts
+   (en række lodrette kort pr. dag), Planlagt (Venstre/Højre på en række
+   vælger I dag, I aften, I morgen, I morgen aften, Weekend eller X for at
+   fjerne den), Abonnementer (kanalerne med den nyeste video først; OK viser
+   kanalens videoer) og profilens playlister. Højre eller Back lukker menuen.
+   Back fra et sted går til Main, og fra en kanals videoer til Abonnementer.
+   Talknapperne virker stadig som genveje (1 afviser, 2 markerer som set,
+   3 opdaterer), men vises ikke. Farveknapperne bruges ikke, fordi LG-TV'et
+   selv fanger dem (billed- og energiindstillinger).
 4. Back på Main lukker appen.
 
 Indhold:

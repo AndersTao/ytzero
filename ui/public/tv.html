@@ -6,16 +6,19 @@
   <meta name="robots" content="noindex">
   <title>YT Zero</title>
   <!--
-    A view-only television page, the same places as the Apple TV app: Main
+    A view-only television page laid out as the Apple TV app: Main
     ("Continue watching" and the feed by day), Recommendations, Shorts (a row of
-    upright cards per day), Scheduled (with the times to move a video to) and the
-    profile's playlists, and a full-screen player. Remote keys only:
+    upright cards per day), Scheduled (with the times to move a video to),
+    Subscriptions (the channels, then a channel's videos) and the profile's
+    playlists, and a full-screen player. Remote keys only:
       browse  arrows move, OK plays, OK held opens a menu (watched / reject),
-              Up from the top row reaches the place button at the left (choose
-              where to be), Right from it the profile button (switch profile, add
-              one by pairing again) and Refresh, Back goes to Main and from there
-              leaves the app
-      player  Right +30 s, Left −15 s, OK (or a click) pauses/plays, Back returns
+              Up from the top row opens the side menu at the left: who is
+              watching (switch profile, add one by pairing again), Refresh and
+              the places. Right or Back folds it away again. Back goes to Main
+              and from there leaves the app
+      player  Right +30 s, Left −15 s, OK (or a click) pauses/plays, Up and Down
+              move between chapters; while paused Down reaches the subtitles
+              button under the timeline. Back returns
       numbers 1 rejects, 2 marks as watched, 3 refreshes: shortcuts, not shown.
               (The colour keys are taken by the LG TV itself.)
     It talks to the same API as the web client, with the session cookie the TV
@@ -23,29 +26,29 @@
   -->
   <style>
     :root { --bg: #0f0f0f; --fg: #f1f1f1; --muted: #a9a9a9; --accent: #3ea6ff; }
-    html, body { margin: 0; background: var(--bg); color: var(--fg); font-family: "LG Smart UI", "Museo Sans", system-ui, sans-serif; }
-    body { overflow-x: hidden; }
+    /* The Apple TV's dark backdrop: a soft grey falling to near black. */
+    html { background: #18191c; }
+    html, body { margin: 0; color: var(--fg); font-family: "LG Smart UI", "Museo Sans", system-ui, sans-serif; }
+    body { overflow-x: hidden; min-height: 100vh; background: linear-gradient(170deg, #2c2e33 0%, #1d1e22 45%, #141517 100%) fixed; }
     body.playing { overflow: hidden; }
 
-    #topbar { display: flex; justify-content: flex-end; padding: 32px 80px 0; }
-    #refreshBtn {
-      font: inherit; font-size: 24px; font-weight: 600; color: #d6d6d6; background: #272727;
-      border: 0; border-radius: 999px; padding: 12px 30px; cursor: pointer; outline: none;
-      display: inline-flex; align-items: center; gap: 10px;
-      transition: transform .15s ease, box-shadow .15s ease, background .15s ease;
+    /*
+     * The side menu folded away, as the Apple TV shows it: a button at the
+     * top left with the place's icon and name. Up from the top row (or OK
+     * here) opens the menu.
+     */
+    #topbar { display: flex; padding: 36px 40px 0; }
+    #placeBtn {
+      font: inherit; font-size: 28px; font-weight: 600; color: var(--fg); background: rgba(255,255,255,.09);
+      border: 0; border-radius: 999px; height: 64px; padding: 0 30px 0 16px; cursor: pointer; outline: none;
+      display: inline-flex; align-items: center; gap: 12px;
+      transition: transform .15s ease, background .15s ease, color .15s ease;
     }
-    /* Drawn, not a character: the TV's font has no ⟳ and showed a box. */
-    #refreshBtn svg { width: 24px; height: 24px; }
-    #refreshBtn.focused { background: #3a3a3a; color: var(--fg); box-shadow: 0 0 0 4px var(--accent); transform: scale(1.06); }
-    #topbar { gap: 20px; }
-    #profileBtn {
-      font: inherit; font-size: 24px; font-weight: 600; color: #d6d6d6; background: #272727;
-      border: 0; border-radius: 999px; padding: 6px 28px 6px 6px; cursor: pointer; outline: none;
-      display: inline-flex; align-items: center; gap: 14px;
-      transition: transform .15s ease, box-shadow .15s ease, background .15s ease;
-    }
-    #profileBtn[hidden] { display: none; }
-    #profileBtn.focused { background: #3a3a3a; color: var(--fg); box-shadow: 0 0 0 4px var(--accent); transform: scale(1.06); }
+    /* Drawn, not characters: the TV's font has no ⟳ or ‹ and showed a box. */
+    #placeBtn .chev { width: 18px; height: 18px; color: var(--muted); }
+    #placeIcon svg { display: block; width: 30px; height: 30px; }
+    #placeBtn.focused { background: #f2f2f2; color: #141414; transform: scale(1.06); }
+    #placeBtn.focused .chev { color: #555; }
     .avatar {
       flex: none; width: 40px; height: 40px; border-radius: 50%; overflow: hidden; background: #555;
       display: inline-flex; align-items: center; justify-content: center;
@@ -93,28 +96,31 @@
     .menu-item[hidden] { display: none; }
     .menu-item.focused { background: #333; box-shadow: inset 0 0 0 4px var(--accent); }
 
-    .section-title { margin: 8px 80px 0; font-size: 28px; font-weight: 600; color: #d6d6d6; }
+    /* Headings and cards keep the Apple TV's margins: 160 px in from each edge. */
+    .section-title { margin: 28px 160px 0; font-size: 32px; font-weight: 600; color: #f1f1f1; }
     .section-title[hidden], #continueRow[hidden], #laterRow[hidden] { display: none; }
     /* The main list is cut into days, each under its name with a rule to the edge. */
     .day-title {
       grid-column: 1 / -1; display: flex; align-items: center; gap: 28px; margin-bottom: -24px;
-      font-size: 28px; font-weight: 600; color: #d6d6d6;
+      font-size: 32px; font-weight: 600; color: #f1f1f1;
     }
     .day-title::after { content: ""; flex: 1; height: 2px; border-radius: 1px; background: rgba(255,255,255,.18); }
     #continueRow, #laterRow {
-      position: relative; display: flex; gap: 40px; overflow-x: auto; scrollbar-width: none;
-      padding: 28px 80px 36px; scroll-padding: 0 80px;
+      position: relative; display: flex; gap: 48px; overflow-x: auto; scrollbar-width: none;
+      padding: 28px 160px 40px; scroll-padding: 0 160px;
     }
     #continueRow::-webkit-scrollbar, #laterRow::-webkit-scrollbar { display: none; }
-    #continueRow .card, #laterRow .card { flex: 0 0 calc((1920px - 160px - 120px) / 4); }
+    #continueRow .card, #laterRow .card { flex: 0 0 calc((1920px - 320px - 144px) / 4); }
     #grid {
-      display: grid; grid-template-columns: repeat(4, 1fr); gap: 56px 40px;
-      padding: 28px 80px 120px;
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 60px 48px;
+      padding: 28px 160px 120px;
     }
-    .card { outline: none; border-radius: 18px; transition: transform .15s ease; }
+    /* Subscriptions: five round channel pictures across, as on the Apple TV. */
+    #grid.channels { grid-template-columns: repeat(5, 1fr); gap: 64px 56px; padding-top: 48px; }
+    .card { outline: none; border-radius: 18px; transition: transform .2s ease; }
     .thumb {
-      position: relative; aspect-ratio: 16 / 9; border-radius: 14px; overflow: hidden; background: #1c1c1c;
-      box-shadow: 0 0 0 0 transparent; transition: box-shadow .15s ease;
+      position: relative; aspect-ratio: 16 / 9; border-radius: 16px; overflow: hidden; background: #2a2b2f;
+      box-shadow: 0 6px 16px rgba(0,0,0,.25); transition: box-shadow .2s ease, filter .2s ease;
     }
     .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .badge {
@@ -129,14 +135,27 @@
     .progress ~ .duration { bottom: 22px; }
     .progress { position: absolute; left: 0; right: 0; bottom: 0; height: 6px; background: rgba(255,255,255,.3); }
     .progress div { height: 100%; background: #e5484d; }
-    .card.focused { transform: scale(1.06); }
-    .card.focused .thumb { box-shadow: 0 0 0 5px var(--accent); }
+    /* Focus lifts the card toward you, as tvOS does, rather than ringing it. */
+    .card.focused { transform: scale(1.1); position: relative; z-index: 2; }
+    .card.focused .thumb { box-shadow: 0 26px 50px rgba(0,0,0,.7); filter: brightness(1.08); }
     .channel { margin: 16px 4px 4px; font-size: 22px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .title {
       margin: 0 4px; font-size: 26px; line-height: 1.3; font-weight: 600;
       display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
     }
-    #message { padding: 160px 80px; text-align: center; font-size: 36px; color: var(--muted); }
+    /* A channel: its round picture, the name and when its latest video came. */
+    .card.channel-tile { text-align: center; border-radius: 50%; }
+    .channel-tile .face {
+      width: 100%; aspect-ratio: 1; border-radius: 50%; overflow: hidden; background: #3a3b40;
+      display: flex; align-items: center; justify-content: center; font-size: 72px; font-weight: 700; color: #fff;
+      box-shadow: 0 6px 16px rgba(0,0,0,.25); transition: box-shadow .2s ease;
+    }
+    .channel-tile .face img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .card.channel-tile.focused { transform: scale(1.08); }
+    .card.channel-tile.focused .face { box-shadow: 0 26px 50px rgba(0,0,0,.7); }
+    .channel-tile .title { margin: 22px 0 6px; -webkit-line-clamp: 1; }
+    .channel-tile .channel { margin: 0; }
+    #message { padding: 160px; text-align: center; font-size: 36px; color: var(--muted); }
     #message[hidden], #player[hidden], #grid[hidden] { display: none; }
 
     #toast {
@@ -170,6 +189,17 @@
     #timeRow { display: flex; justify-content: space-between; align-items: baseline; margin-top: 14px; }
     #time { font-size: 26px; color: #d0d0d0; font-variant-numeric: tabular-nums; }
     #ovHint { font-size: 24px; color: var(--muted); }
+    /* Under the timeline while paused: subtitles on or off. Down reaches it. */
+    #ccRow { display: flex; margin-top: 28px; }
+    #ccRow[hidden] { display: none; }
+    #ccBtn {
+      font: inherit; font-size: 26px; font-weight: 600; color: var(--fg); background: rgba(255,255,255,.14);
+      border: 0; border-radius: 999px; height: 60px; padding: 0 30px 0 22px; cursor: pointer; outline: none;
+      display: inline-flex; align-items: center; gap: 14px; pointer-events: auto;
+      transition: transform .15s ease, background .15s ease, color .15s ease;
+    }
+    #ccBtn svg { width: 32px; height: 32px; }
+    #ccBtn.focused { background: #f2f2f2; color: #141414; transform: scale(1.06); }
     #flash {
       position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
       padding: 22px 44px; border-radius: 20px; background: rgba(0,0,0,.6); max-width: 70%; text-align: center;
@@ -179,33 +209,51 @@
     #playerError { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 36px; padding: 0 200px; }
     #playerError[hidden] { display: none; }
 
-    /* The place button at the left of the top row: where this is, and the way elsewhere. */
-    #placeBtn {
-      margin-right: auto; font: inherit; font-size: 26px; font-weight: 700; color: #d6d6d6; background: #272727;
-      border: 0; border-radius: 999px; padding: 12px 30px 12px 24px; cursor: pointer; outline: none;
-      display: inline-flex; align-items: center; gap: 14px;
-      transition: transform .15s ease, box-shadow .15s ease, background .15s ease;
-    }
-    #placeBtn svg { width: 28px; height: 28px; }
-    #placeBtn.focused { background: #3a3a3a; color: var(--fg); box-shadow: 0 0 0 4px var(--accent); transform: scale(1.06); }
-    #places { position: fixed; inset: 0; z-index: 16; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.78); }
+    /*
+     * The side menu, as the Apple TV's: a pane of frosted glass down the left
+     * with who is watching and Refresh at the top, then the places with their
+     * icons and the profile's playlists. The place on screen has a soft pill,
+     * the one the remote is on a white one.
+     */
+    #places { position: fixed; inset: 0; z-index: 16; background: linear-gradient(90deg, rgba(0,0,0,.45), rgba(0,0,0,0) 45%); }
     #places[hidden] { display: none; }
-    #placesBox { width: 760px; max-height: 920px; overflow-y: auto; padding: 40px 44px 32px; border-radius: 26px; background: #1f1f1f; box-shadow: 0 30px 80px rgba(0,0,0,.6); scrollbar-width: none; }
+    #placesBox {
+      position: absolute; left: 36px; top: 36px; bottom: 36px; width: 380px; box-sizing: border-box;
+      padding: 22px 16px; overflow-y: auto; scrollbar-width: none;
+      border-radius: 44px; border: 1px solid rgba(255,255,255,.1);
+      background: rgba(44,46,52,.94); box-shadow: 0 30px 80px rgba(0,0,0,.5);
+      animation: side-in .18s ease-out;
+    }
+    @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+      #placesBox { background: rgba(58,60,68,.62); -webkit-backdrop-filter: blur(40px) saturate(1.4); backdrop-filter: blur(40px) saturate(1.4); }
+    }
+    @keyframes side-in { from { opacity: 0; transform: translateX(-24px); } to { opacity: 1; transform: none; } }
     #placesBox::-webkit-scrollbar { display: none; }
-    #placesTitle { margin: 0 8px 16px; font-size: 32px; font-weight: 600; }
-    .places-heading { margin: 22px 8px 12px; font-size: 22px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
-    .profile-item svg { flex: none; width: 34px; height: 34px; }
-    .profile-item .count { margin-left: auto; font-size: 22px; color: var(--muted); }
+    .side-item {
+      display: flex; align-items: center; gap: 20px; width: 100%; height: 68px; margin: 0 0 8px; padding: 0 22px;
+      box-sizing: border-box; border: 0; border-radius: 34px; cursor: pointer; outline: none;
+      font: inherit; font-size: 30px; font-weight: 500; text-align: left; color: #ececec; background: transparent;
+      white-space: nowrap; transition: transform .15s ease, background .15s ease, color .15s ease;
+    }
+    .side-item > span:first-of-type { overflow: hidden; text-overflow: ellipsis; }
+    .side-item svg { flex: none; width: 32px; height: 32px; }
+    .side-item .count { flex: none; margin-left: -6px; color: inherit; opacity: .8; }
+    .side-item.current { background: rgba(255,255,255,.13); }
+    .side-item.focused { background: #f2f2f2; color: #141414; transform: scale(1.04); box-shadow: 0 10px 24px rgba(0,0,0,.35); }
+    .side-item.who { height: 76px; padding-left: 8px; font-weight: 600; }
+    .side-item.who .avatar { width: 58px; height: 58px; font-size: 28px; }
+    .side-item.refresh { margin-bottom: 34px; }
+    .places-heading { margin: 26px 22px 10px; font-size: 22px; font-weight: 600; color: rgba(255,255,255,.45); }
 
     /* Shorts: a row a day of upright cards, the words on the picture. */
     #rows { padding: 12px 0 120px; }
     #rows[hidden] { display: none; }
-    .rows-title { display: flex; align-items: center; gap: 28px; margin: 28px 80px 0; font-size: 28px; font-weight: 600; color: #d6d6d6; }
+    .rows-title { display: flex; align-items: center; gap: 28px; margin: 28px 160px 0; font-size: 32px; font-weight: 600; color: #f1f1f1; }
     .rows-title::after { content: ""; flex: 1; height: 2px; border-radius: 1px; background: rgba(255,255,255,.18); }
     .rows-title svg { width: 30px; height: 30px; color: var(--muted); }
-    .short-row { display: flex; gap: 32px; overflow-x: auto; scrollbar-width: none; padding: 28px 80px 36px; scroll-padding: 0 80px; }
+    .short-row { display: flex; gap: 32px; overflow-x: auto; scrollbar-width: none; padding: 28px 160px 40px; scroll-padding: 0 160px; }
     .short-row::-webkit-scrollbar { display: none; }
-    .card.tall { flex: 0 0 calc((1920px - 160px - 5 * 32px) / 6); }
+    .card.tall { flex: 0 0 calc((1920px - 320px - 5 * 32px) / 6); }
     .card.tall .thumb { aspect-ratio: 9 / 16; border-radius: 18px; }
     .card.tall .thumb::after { content: ""; position: absolute; inset: 0; background: linear-gradient(transparent 45%, rgba(0,0,0,.85)); }
     .short-caption { position: absolute; left: 0; right: 0; bottom: 0; z-index: 1; padding: 18px 18px 20px; text-shadow: 0 1px 3px rgba(0,0,0,.5); }
@@ -215,7 +263,7 @@
     .short-meta { margin-top: 6px; font-size: 18px; color: rgba(255,255,255,.75); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
     /* Scheduled: a row a video, as the web lists it, with the times to move it to. */
-    .sched-row { display: flex; align-items: center; gap: 32px; margin: 0 80px; padding: 22px 0; border-bottom: 2px solid rgba(255,255,255,.08); }
+    .sched-row { display: flex; align-items: center; gap: 32px; margin: 0 160px; padding: 22px 0; border-bottom: 2px solid rgba(255,255,255,.08); }
     .sched-row .card { flex: 0 0 300px; }
     .sched-row .card .channel, .sched-row .card .title { display: none; }
     .sched-info { flex: 1; min-width: 0; }
@@ -249,7 +297,7 @@
 </head>
 <body>
   <div id="splash"><svg viewBox="0 0 135 150" aria-hidden="true"><path d="M20 10 L125 75 L20 140 Z" fill="#fff" stroke="#fff" stroke-width="20" stroke-linejoin="round"/></svg></div>
-  <div id="topbar"><button id="placeBtn" type="button" tabindex="-1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span id="placeName">Main</span></button><button id="profileBtn" type="button" tabindex="-1" hidden><span class="avatar" id="profileAvatar"></span><span id="profileName"></span></button><button id="refreshBtn" type="button" tabindex="-1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg>Opdater</button></div>
+  <div id="topbar"><button id="placeBtn" type="button" tabindex="-1"><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 4l-8 8 8 8"/></svg><span id="placeIcon"></span><span id="placeName">Main</span></button></div>
   <div id="continueTitle" class="section-title" hidden>Fortsæt med at se</div>
   <div id="continueRow" role="list" hidden></div>
   <!-- Saved from YouTube with the browser extension's right-click menu. -->
@@ -272,7 +320,6 @@
 
   <div id="places" role="dialog" aria-modal="true" hidden>
     <div id="placesBox">
-      <div id="placesTitle">Gå til</div>
       <div id="placesList"></div>
     </div>
   </div>
@@ -296,6 +343,7 @@
       <div id="bar"><div id="barFill"></div></div>
       <div id="chapterStrip" hidden></div>
       <div id="timeRow"><div id="time"></div><div id="ovHint" hidden>Op og ned skifter kapitel</div></div>
+      <div id="ccRow" hidden><button id="ccBtn" type="button" tabindex="-1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M10.5 10.2a2.2 2.2 0 1 0 0 3.6M17 10.2a2.2 2.2 0 1 0 0 3.6" stroke-linecap="round"/></svg><span id="ccLabel">Undertekster: Fra</span></button></div>
     </div>
     <div id="flash"></div>
     <div id="playerError" hidden></div>
@@ -322,7 +370,6 @@
     var flashEl = document.getElementById("flash");
     var toastEl = document.getElementById("toast");
     var errorEl = document.getElementById("playerError");
-    var refreshBtn = document.getElementById("refreshBtn");
     var menuEl = document.getElementById("menu");
     var menuItems = Array.prototype.slice.call(menuEl.querySelectorAll(".menu-item"));
 
@@ -449,9 +496,10 @@
     // so moving up and down follows those rows rather than steps of four.
     function gridRows() {
       var rows = [], row = null, last = null, items = sections.grid.items, byDay = place.kind === "main";
+      var across = place.kind === "subs" ? 5 : COLUMNS;
       for (var k = 0; k < items.length; k++) {
         var key = byDay ? dayIndex(items[k]) : 0;
-        if (!row || key !== last || row.length === COLUMNS) { row = []; rows.push(row); }
+        if (!row || key !== last || row.length === across) { row = []; rows.push(row); }
         row.push(k);
         last = key;
       }
@@ -564,6 +612,52 @@
       card.addEventListener("mouseleave", function () { clearTimeout(pointerHold); });
       card.dataset.section = sectionName;
       return card;
+    }
+
+    // A followed channel on Subscriptions: its round picture, its name and
+    // when its latest video came. OK opens its videos.
+    function makeChannelTile(ch) {
+      var card = document.createElement("div");
+      card.className = "card channel-tile";
+      card.setAttribute("role", "listitem");
+      var face = document.createElement("div");
+      face.className = "face";
+      var initial = document.createTextNode(String(ch.title || "?").trim().charAt(0).toUpperCase() || "?");
+      if (ch.thumbnail) {
+        var img = document.createElement("img");
+        img.loading = "lazy";
+        img.alt = "";
+        img.onerror = function () { face.removeChild(img); face.appendChild(initial); };
+        img.src = thumbUrl(ch.thumbnail);
+        face.appendChild(img);
+      } else {
+        face.appendChild(initial);
+      }
+      var name = document.createElement("div");
+      name.className = "title";
+      name.textContent = ch.title || "";
+      var latest = document.createElement("div");
+      latest.className = "channel";
+      var ago = publishedAgo({ published_at: ch.latest_video_at });
+      latest.textContent = ago ? "Seneste " + ago : "";
+      card.appendChild(face);
+      card.appendChild(name);
+      card.appendChild(latest);
+      card.addEventListener("click", function () {
+        var i = sections.grid.cards.indexOf(card);
+        if (i >= 0) { setFocus("grid", i); openChannel(sections.grid.items[i]); }
+      });
+      card.dataset.section = "grid";
+      return card;
+    }
+
+    // A channel's videos, newest first and watched ones too, as its page on
+    // the web lists them. Back goes to Subscriptions again.
+    function openChannel(ch) {
+      if (!ch || current) return;
+      history.pushState({ tvChannel: true }, "");
+      place.focusId = ch.channel_id; // back on Subscriptions, the remote is on this channel again
+      showPlace({ kind: "channel", id: ch.channel_id, name: ch.title || "", back: place });
     }
 
     // A Short's words on its picture, as the web draws it: title, channel, views and age.
@@ -808,6 +902,8 @@
         case "shorts": return "Ingen Shorts endnu";
         case "sched": return "Intet er planlagt";
         case "playlist": return "Playlisten er tom";
+        case "subs": return "Ingen abonnementer";
+        case "channel": return "Kanalen har ingen videoer";
       }
       return "Ingen nye videoer";
     }
@@ -885,6 +981,8 @@
         case "shorts": return "/feed?only_shorts=1&limit=" + PAGE_SIZE + "&page=" + page;
         case "sched": return "/watchlist";
         case "playlist": return "/playlists/" + encodeURIComponent(place.id) + "?sort=added-newest";
+        case "subs": return "/channels";
+        case "channel": return "/feed?channel=" + encodeURIComponent(place.id) + "&status=all&limit=" + PAGE_SIZE + "&page=" + page;
       }
       return "/feed?page=" + page;
     }
@@ -903,12 +1001,13 @@
       return api(pagePath())
         .then(function (data) {
           if (gen !== generation) return;
+          if (place.kind === "subs") { showChannels(data); return; }
           var batch = (data && data.videos) || [];
           if (place.kind === "recs") {
             place.off = Boolean(data && data.enabled === false);
             hasMore = Boolean(data && data.has_more);
           } else {
-            hasMore = (place.kind === "main" || place.kind === "shorts") && batch.length === PAGE_SIZE;
+            hasMore = (place.kind === "main" || place.kind === "shorts" || place.kind === "channel") && batch.length === PAGE_SIZE;
           }
           page += 1;
           var first = page === 1;
@@ -941,6 +1040,32 @@
         });
     }
 
+    // Subscriptions: the followed channels, the latest video first.
+    function showChannels(data) {
+      var list = ((data && data.channels) || []).filter(function (ch) { return ch && ch.channel_id && ch.followed !== 0; });
+      var at = function (ch) { var d = parseStamp(ch.latest_video_at); return d ? d.getTime() : 0; };
+      list.sort(function (a, b) { return at(b) - at(a); });
+      var focusedId = place.focusId || null;
+      list.forEach(function (ch) {
+        ch.isChannel = true;
+        var card = makeChannelTile(ch);
+        sections.grid.items.push(ch);
+        sections.grid.cards.push(card);
+        gridEl.appendChild(card);
+      });
+      hasMore = false;
+      page += 1;
+      loading = false;
+      updateChrome();
+      hideSplash();
+      if (!current && focus.s !== "top" && sections.grid.cards.length) {
+        var back = focusedId ? list.findIndex(function (ch) { return ch.channel_id === focusedId; }) : -1;
+        setFocus("grid", Math.max(0, back), true);
+      } else if (!sections.grid.cards.length) {
+        focusTop(true, 0);
+      }
+    }
+
     function reloadAll(fresh) {
       generation += 1;
       if (place.kind === "main") clearSection("grid"); else clearPlace();
@@ -957,7 +1082,8 @@
     // Another place: its own list from the top, under its name on the place button.
     function showPlace(target) {
       place = target;
-      document.getElementById("placeName").textContent = target.name;
+      showPlaceName();
+      gridEl.classList.toggle("channels", target.kind === "subs");
       gridEl.hidden = target.kind === "shorts" || target.kind === "sched";
       rowsEl.hidden = !gridEl.hidden;
       clearPlace();
@@ -971,6 +1097,12 @@
       reloadAll();
     }
 
+    // The folded side menu's button names the place, with its icon.
+    function showPlaceName() {
+      document.getElementById("placeName").textContent = place.name;
+      document.getElementById("placeIcon").innerHTML = PLACE_ICONS[place.kind] || "";
+    }
+
     // ---------- Focus ----------
 
     function focusedVideo() {
@@ -981,13 +1113,13 @@
 
     // Exactly one thing carries the mark; clear whatever had it.
     function clearMark() {
-      var marked = document.querySelectorAll(".card.focused, .sched-row.focused, .sched-btn.focused, #placeBtn.focused, #refreshBtn.focused, #profileBtn.focused");
+      var marked = document.querySelectorAll(".card.focused, .sched-row.focused, .sched-btn.focused, #placeBtn.focused");
       for (var k = 0; k < marked.length; k++) marked[k].classList.remove("focused");
     }
 
-    // The top row: the place button, the profile button (once known) and Refresh.
-    // Up lands on the place button, the way to the other places.
-    function topButtons() { return [placeBtn, profileBtn, refreshBtn].filter(function (b) { return !b.hidden; }); }
+    // The top row: only the folded side menu's button now. The remote rests on
+    // it where a place has nothing to show; OK or Up there opens the menu.
+    function topButtons() { return [placeBtn]; }
 
     function focusTop(quiet, index) {
       clearMark();
@@ -998,11 +1130,7 @@
       if (!quiet) window.scrollTo({ top: 0, behavior: "smooth" });
     }
 
-    function pressTop(button) {
-      if (button === placeBtn) openPlaces();
-      else if (button === profileBtn) openProfiles();
-      else refresh();
-    }
+    function pressTop() { openPlaces(); }
 
     function setFocus(sectionName, index, quiet) {
       var sec = sections[sectionName];
@@ -1029,7 +1157,7 @@
            * heading, so the next Up was spent finishing the scroll.
            */
           window.scrollTo({ top: 0, behavior: "smooth" });
-          var left = card.offsetLeft - 80, right = card.offsetLeft + card.offsetWidth + 80;
+          var left = card.offsetLeft - 160, right = card.offsetLeft + card.offsetWidth + 160;
           if (left < continueEl.scrollLeft) continueEl.scrollTo({ left: left, behavior: "smooth" });
           else if (right > continueEl.scrollLeft + continueEl.clientWidth) continueEl.scrollTo({ left: right - continueEl.clientWidth, behavior: "smooth" });
         } else {
@@ -1103,10 +1231,8 @@
             var filled = filledSections();
             if (filled.length) setFocus(filled[0], 0);
             return true;
-          case KEY.LEFT: focusTop(true, Math.max(0, i - 1)); return true;
-          case KEY.RIGHT: focusTop(true, i + 1); return true;
-          case KEY.UP: return true;
-          case KEY.ENTER: pressTop(topButtons()[i]); return true;
+          case KEY.LEFT: case KEY.RIGHT: return true;
+          case KEY.UP: case KEY.ENTER: pressTop(); return true;
         }
         return false;
       }
@@ -1114,7 +1240,7 @@
         switch (code) {
           case KEY.LEFT: if (schedCol > 0) { schedCol -= 1; setFocus("sched", i, true); } return true;
           case KEY.RIGHT: if (schedCol < 6) { schedCol += 1; setFocus("sched", i, true); } return true;
-          case KEY.UP: if (i > 0) setFocus("sched", i - 1); else focusTop(); return true;
+          case KEY.UP: if (i > 0) setFocus("sched", i - 1); else openPlaces(); return true;
           case KEY.DOWN: setFocus("sched", i + 1); return true;
           case KEY.ENTER: schedAct(i); return true;
         }
@@ -1124,7 +1250,7 @@
         switch (code) {
           case KEY.LEFT: setFocus(focus.s, i - 1); return true;
           case KEY.RIGHT: setFocus(focus.s, i + 1); return true;
-          case KEY.UP: if (at > 0) other(rowsShown[at - 1]); else focusTop(); return true;
+          case KEY.UP: if (at > 0) other(rowsShown[at - 1]); else openPlaces(); return true;
           case KEY.DOWN: if (at + 1 < rowsShown.length) other(rowsShown[at + 1]); return true;
         }
       } else if (focus.s === "cont" || focus.s === "later") {
@@ -1135,7 +1261,7 @@
           case KEY.RIGHT: setFocus(shelf, i + 1); return true;
           case KEY.UP:
             if (shelf === "later" && hasSection("cont")) setFocus("cont", Math.min(i, sections.cont.cards.length - 1));
-            else focusTop();
+            else openPlaces();
             return true;
           case KEY.DOWN:
             if (shelf === "cont" && hasSection("later")) setFocus("later", Math.min(i, sections.later.cards.length - 1));
@@ -1156,7 +1282,7 @@
             if (r > 0) setFocus("grid", rows[r - 1][Math.min(c, rows[r - 1].length - 1)]);
             else if (place.kind === "main" && hasSection("later")) setFocus("later", Math.min(c, sections.later.cards.length - 1));
             else if (place.kind === "main" && hasSection("cont")) setFocus("cont", Math.min(c, sections.cont.cards.length - 1));
-            else focusTop();
+            else openPlaces();
             return true;
           case KEY.DOWN:
             if (r + 1 < rows.length) setFocus("grid", rows[r + 1][Math.min(c, rows[r + 1].length - 1)]);
@@ -1184,7 +1310,7 @@
     // keeps what is rejected elsewhere, so it only marks as watched.
     function menuAllows(act) {
       if (act === "unschedule") return place.kind === "sched";
-      if (act === "reject") return place.kind !== "playlist";
+      if (act === "reject") return place.kind !== "playlist" && place.kind !== "channel";
       return true;
     }
 
@@ -1195,7 +1321,7 @@
 
     function openMenu() {
       var v = focusedVideo();
-      if (!v || menuOpen || current) return;
+      if (!v || v.isChannel || menuOpen || current) return;
       menuOpen = true;
       menuPressed = false;
       menuVideo = v;
@@ -1254,8 +1380,7 @@
       b.addEventListener("click", function (e) { e.stopPropagation(); if (menuPressed) chooseMenu(menuShown.indexOf(b)); });
     });
     menuEl.addEventListener("click", function (e) { if (e.target === menuEl && menuPressed) leaveMenu(); });
-    refreshBtn.addEventListener("click", function () { focusTop(true, topButtons().indexOf(refreshBtn)); refresh(); });
-    placeBtn.addEventListener("click", function () { focusTop(true, 0); openPlaces(); });
+    placeBtn.addEventListener("click", function () { openPlaces(); });
 
     // ---------- Number keys ----------
 
@@ -1263,7 +1388,8 @@
 
     function actOn(kind, video) {
       var v = video || current || focusedVideo();
-      if (!v || busy) return;
+      if (!v || v.isChannel || busy) return;
+      if (kind === "reject" && !current && !menuAllows("reject")) return;
       busy = true;
       var ending = { reject: "/archive", unschedule: "/dequeue" }[kind] || "/complete";
       var done = { reject: "Afvist", unschedule: "Fjernet fra Planlagt" }[kind] || "Markeret som set";
@@ -1311,9 +1437,11 @@
     // ---------- Places ----------
 
     /*
-     * Where to be, as the Apple TV app's side menu: Main, Recommendations,
-     * Shorts, Scheduled and the profile's playlists. Leaving Main puts a row
-     * in history, so Back comes back to Main and only there leaves the app.
+     * The side menu, as the Apple TV app's: who is watching and Refresh at
+     * the top, then Main, Recommendations, Shorts, Scheduled, Subscriptions
+     * and the profile's playlists. It opens on the place on screen; Right or
+     * Back folds it away. Leaving Main puts a row in history, so Back comes
+     * back to Main and only there leaves the app.
      */
     var placesEl = document.getElementById("places");
     var placesListEl = document.getElementById("placesList");
@@ -1328,55 +1456,85 @@
       recs: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>',
       shorts: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="3"/><path d="M11 9l3 3-3 3z" fill="currentColor"/></svg>',
       sched: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
-      playlist: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h11M4 12h11M4 18h7"/><path d="M19 6v10.5"/><circle cx="17" cy="17" r="2"/></svg>'
+      subs: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><path d="M16 4.8a3.4 3.4 0 0 1 0 6.4M18.5 14.8c1.7.8 2.7 2.6 3 5.2"/></svg>',
+      playlist: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h11M4 12h11M4 18h7"/><path d="M19 6v10.5"/><circle cx="17" cy="17" r="2"/></svg>',
+      refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg>'
     };
+    // A channel's videos come from Subscriptions, and wear its icon.
+    PLACE_ICONS.channel = PLACE_ICONS.subs;
     var PLACES = [
       MAIN,
       { kind: "recs", name: "Anbefalinger" },
       { kind: "shorts", name: "Shorts" },
-      { kind: "sched", name: "Planlagt" }
+      { kind: "sched", name: "Planlagt" },
+      { kind: "subs", name: "Abonnementer" }
     ];
 
     function samePlace(a, b) { return a.kind === b.kind && a.id === b.id; }
 
-    function placeItem(target, icon, note) {
+    // A line of the side menu: what it does when chosen, and what it is.
+    function sideItem(className, content, run, target) {
       var b = document.createElement("button");
       b.type = "button";
       b.tabIndex = -1;
-      b.className = "profile-item action";
-      b.innerHTML = icon;
-      var text = document.createElement("span");
-      text.textContent = target.name;
-      b.appendChild(text);
-      var extra = document.createElement("span");
-      extra.className = samePlace(target, place) ? "note" : "count";
-      extra.textContent = samePlace(target, place) ? "Her" : note || "";
-      b.appendChild(extra);
-      var run = function () { leavePlaces(function () { goPlace(target); }); };
+      b.className = "side-item" + (className ? " " + className : "");
+      content.forEach(function (node) { b.appendChild(node); });
       b.addEventListener("click", function (e) {
         e.stopPropagation();
         if (Date.now() - placesOpenedAt > 500) run();
       });
-      placeItems.push({ el: b, run: run, target: target });
+      placeItems.push({ el: b, run: run, target: target || null });
       placesListEl.appendChild(b);
+    }
+
+    function iconNode(svg) {
+      var holder = document.createElement("span");
+      holder.innerHTML = svg;
+      return holder.firstChild;
+    }
+
+    function textNode(text, className) {
+      var span = document.createElement("span");
+      if (className) span.className = className;
+      span.textContent = text;
+      return span;
+    }
+
+    // The place a channel's videos belong to is Subscriptions.
+    function shownPlace() { return place.kind === "channel" ? PLACES[4] : place; }
+
+    function placeItem(target, icon, count) {
+      var content = [iconNode(icon), textNode(target.name)];
+      // The playlist's size right after its name, as the Apple TV shows it.
+      if (count) content.push(textNode(String(count), "count"));
+      sideItem(samePlace(target, shownPlace()) ? "current" : "", content, function () {
+        leavePlaces(function () { goPlace(target); });
+      }, target);
     }
 
     function renderPlaces(keep) {
       var was = placeItems[placeIndex] && placeItems[placeIndex].target;
+      var wasIndex = placeIndex;
       placeItems = [];
       placesListEl.innerHTML = "";
+      // Who is watching (it opens the list of profiles) and Refresh, on top.
+      var active = activeProfile();
+      if (active) {
+        sideItem("who", [avatarEl(active), textNode(active.name)], function () { leavePlaces(openProfiles); });
+      }
+      sideItem("refresh", [iconNode(PLACE_ICONS.refresh), textNode("Opdater")], function () { leavePlaces(refresh); });
       PLACES.forEach(function (target) { placeItem(target, PLACE_ICONS[target.kind]); });
       if (playlists.length) {
         var heading = document.createElement("div");
         heading.className = "places-heading";
         heading.textContent = "Mine playlister";
         placesListEl.appendChild(heading);
-        playlists.forEach(function (target) {
-          placeItem(target, PLACE_ICONS.playlist, target.count ? String(target.count) : "");
-        });
+        playlists.forEach(function (target) { placeItem(target, PLACE_ICONS.playlist, target.count); });
       }
-      var start = 0;
-      placeItems.forEach(function (item, k) { if (samePlace(item.target, keep && was ? was : place)) start = k; });
+      // Opened on the place on screen; redrawn, on the line it was on.
+      var start = -1, aim = keep ? was : shownPlace();
+      placeItems.forEach(function (item, k) { if (start < 0 && aim && item.target && samePlace(item.target, aim)) start = k; });
+      if (start < 0) start = keep ? Math.min(wasIndex, placeItems.length - 1) : 0;
       markPlace(start);
     }
 
@@ -1422,8 +1580,18 @@
       if (after) after();
     }
 
+    // Where to go once a step back in history has landed (see popstate).
+    var pendingPlace = null;
+
     function goPlace(target) {
       if (samePlace(target, place)) return;
+      if (place.kind === "channel") {
+        // A channel's videos have a history row of their own over
+        // Subscriptions': it goes first (both go for Main), then the target shows.
+        pendingPlace = target;
+        if (target.kind === "main") history.go(-2); else history.back();
+        return;
+      }
       if (target.kind === "main") { history.back(); return; } // the row leaving Main put there
       if (place.kind === "main") history.pushState({ tvPlace: true }, "");
       showPlace(target);
@@ -1437,7 +1605,7 @@
           clearTimeout(backTimer);
           backTimer = setTimeout(function () { if (placesOpen) history.back(); }, 300);
           return true;
-        case KEY.ESC: case KEY.BACKSPACE: leavePlaces(); return true;
+        case KEY.ESC: case KEY.BACKSPACE: case KEY.RIGHT: leavePlaces(); return true;
         case KEY.UP: markPlace(placeIndex - 1); return true;
         case KEY.DOWN: markPlace(placeIndex + 1); return true;
         case KEY.ENTER: if (placeItems[placeIndex]) placeItems[placeIndex].run(); return true;
@@ -1458,7 +1626,6 @@
      * the server swaps the session cookie for another of them. Leaving a
      * child profile asks for the child lock PIN either way.
      */
-    var profileBtn = document.getElementById("profileBtn");
     var profilesEl = document.getElementById("profiles");
     var profilesListEl = document.getElementById("profilesList");
     var pinRowEl = document.getElementById("pinRow");
@@ -1515,13 +1682,8 @@
             return { id: p.id, name: p.name || "", avatar: p.avatar || "", color: p.avatar_color || "", child: Boolean(p.is_child), hasPin: Boolean(p.has_pin) };
           }).filter(function (p) { return !(canSwitch && hideOthers) || p.id === activeId; });
           profileState = { canSwitch: canSwitch, activeId: activeId, profiles: list };
-          var active = activeProfile();
-          if (!active) return;
-          var avatar = avatarEl(active);
-          avatar.id = "profileAvatar";
-          profileBtn.replaceChild(avatar, document.getElementById("profileAvatar"));
-          document.getElementById("profileName").textContent = active.name;
-          profileBtn.hidden = false;
+          // Who is watching sits at the top of the side menu.
+          if (placesOpen) renderPlaces(true);
         });
       }).catch(function () {});
     }
@@ -1768,7 +1930,6 @@
       return true; // nothing else reaches the page while the list is open
     }
 
-    profileBtn.addEventListener("click", function () { focusTop(true, topButtons().indexOf(profileBtn)); openProfiles(); });
     profilesEl.addEventListener("click", function (e) { if (e.target === profilesEl) leaveProfiles(); });
 
     // ---------- Player ----------
@@ -1780,6 +1941,13 @@
     var tickTimer = null;
     var lastSaved = 0;
     var captionsStarted = false;
+    var captionsWanted = false; // turned on with the subtitles button; off at every start
+    var captionTicks = 0;
+    var captionsName = "";      // the language shown, once on
+    var pausedUi = false;       // paused: Down reaches the subtitles button
+    var ccFocused = false;
+    var ccRowEl = document.getElementById("ccRow");
+    var ccBtn = document.getElementById("ccBtn");
 
     var ytReady = null;
     function loadYouTube() {
@@ -1826,11 +1994,81 @@
       flashTimer = setTimeout(function () { flashEl.classList.remove("show"); }, ms || 900);
     }
 
-    // cc_load_policy=0 is not "off": YouTube restores a remembered caption track,
-    // so the captions module is unloaded on ready, on first play and once after.
+    /*
+     * Subtitles are off unless turned on with the button. cc_load_policy=0 is
+     * not "off": YouTube restores a remembered caption track and loads the
+     * captions module again by itself, also well after the start. So the track
+     * is cleared (which also forgets the remembered one) and the module
+     * unloaded on ready, on first play, whenever the player says its modules
+     * changed, and every third second of the tick while it is still there.
+     */
     function captionsOff() {
+      try { player.setOption("captions", "track", {}); } catch (e) {}
       try { player.unloadModule("captions"); } catch (e) {}
       try { player.unloadModule("cc"); } catch (e) {}
+    }
+
+    function captionsLoaded() {
+      try { var options = player.getOptions(); return Boolean(options && (options.indexOf("captions") >= 0 || options.indexOf("cc") >= 0)); }
+      catch (e) { return false; }
+    }
+
+    function keepCaptionsOff() { if (player && !captionsWanted && captionsLoaded()) captionsOff(); }
+
+    // Danish first, then English, then whatever the video has.
+    function pickTrack(list) {
+      var by = function (code) { for (var k = 0; k < list.length; k++) if (String(list[k].languageCode || "").toLowerCase().indexOf(code) === 0) return list[k]; return null; };
+      return by("da") || by("en") || list[0];
+    }
+
+    function captionsOn() {
+      captionsWanted = true;
+      try { player.loadModule("captions"); } catch (e) {}
+      var tries = 0;
+      (function pick() {
+        if (!player || !captionsWanted) return;
+        var list = null;
+        try { list = player.getOption("captions", "tracklist"); } catch (e) {}
+        if (list && list.length) {
+          var track = pickTrack(list);
+          try { player.setOption("captions", "track", { languageCode: track.languageCode }); } catch (e) {}
+          captionsName = track.displayName || track.languageName || track.languageCode || "";
+          updateCc();
+          return;
+        }
+        // The module takes a moment to load. Without a list of languages it
+        // shows the video's own default track, if it has one.
+        if (++tries < 12) setTimeout(pick, 250);
+      })();
+      updateCc();
+    }
+
+    function toggleCaptions() {
+      if (!player) return;
+      if (captionsWanted) {
+        captionsWanted = false;
+        captionsName = "";
+        captionsOff();
+        updateCc();
+      } else {
+        captionsOn();
+      }
+    }
+
+    function updateCc() {
+      document.getElementById("ccLabel").textContent = captionsWanted
+        ? "Undertekster: Til" + (captionsName ? " · " + captionsName : "")
+        : "Undertekster: Fra";
+      ccBtn.classList.toggle("focused", ccFocused);
+    }
+
+    // Paused, the button shows under the timeline; playing again, it goes.
+    function setPausedUi(paused) {
+      pausedUi = paused;
+      ccRowEl.hidden = !paused;
+      if (!paused) ccFocused = false;
+      updateCc();
+      updateChapters(position(), duration());
     }
 
     function saveProgress(keepalive) {
@@ -1849,9 +2087,13 @@
 
     function openPlayer() {
       var v = focusedVideo();
+      if (v && v.isChannel) { openChannel(v); return; } // a channel on Subscriptions
       if (!v || current) return;
       current = v;
       captionsStarted = false;
+      captionsWanted = false;
+      captionsName = "";
+      setPausedUi(false);
       errorEl.hidden = true;
       document.getElementById("ovChannel").textContent = v.channel_title || "";
       document.getElementById("ovTitle").textContent = v.title || "";
@@ -1884,14 +2126,16 @@
           events: {
             onReady: function (e) {
               try { e.target.getIframe().setAttribute("tabindex", "-1"); } catch (err) {}
-              captionsOff();
+              if (!captionsWanted) captionsOff();
               e.target.playVideo();
             },
             onStateChange: function (e) {
               if (e.data === 1) {
-                if (!captionsStarted) { captionsStarted = true; captionsOff(); setTimeout(captionsOff, 1500); }
+                if (!captionsStarted) { captionsStarted = true; keepCaptionsOff(); setTimeout(keepCaptionsOff, 1500); }
+                setPausedUi(false);
                 showOverlay(false);
               } else if (e.data === 2) {
+                setPausedUi(true);
                 showOverlay(true);
               } else if (e.data === 0) {
                 post("/videos/" + encodeURIComponent(v.video_id) + "/complete").catch(function () {});
@@ -1899,6 +2143,8 @@
                 history.back();
               }
             },
+            // A module (captions among them) was loaded: put subtitles back off.
+            onApiChange: function () { keepCaptionsOff(); },
             onError: function () {
               errorEl.textContent = "Videoen kan ikke afspilles her. Tryk Back for at gå tilbage.";
               errorEl.hidden = false;
@@ -1907,6 +2153,7 @@
         });
         tickTimer = setInterval(function () {
           if (overlayEl.classList.contains("show")) updateOverlay();
+          if (++captionTicks % 3 === 0) keepCaptionsOff();
           if (isPlaying() && Math.abs(position() - lastSaved) >= 15) saveProgress(false);
         }, 1000);
       });
@@ -1979,7 +2226,8 @@
         });
       }
       var on = hasChapters();
-      hintEl.hidden = !on;
+      // Paused, Up and Down are the subtitles button's, not the chapters'.
+      hintEl.hidden = !on || pausedUi;
       stripEl.hidden = !on || !stripDuration;
       var at = on ? chapterIndex(p) : -1;
       ovChapterEl.hidden = at < 0;
@@ -2069,12 +2317,14 @@
       player = null;
       current = null;
       lastSaved = 0;
+      captionsWanted = false;
+      setPausedUi(false);
       document.getElementById("frame").innerHTML = "";
       overlayEl.classList.remove("show");
       playerEl.hidden = true;
       document.body.classList.remove("playing");
       // Played to the end it leaves the lists, though not a playlist.
-      if (finished) { if (place.kind !== "playlist") removeVideo(finished); finished = null; }
+      if (finished) { if (place.kind !== "playlist" && place.kind !== "channel") removeVideo(finished); finished = null; }
       restoreFocus(null);
       // What was just watched now belongs on (or moves within) the Continue shelf,
       // once its new position is stored.
@@ -2103,11 +2353,18 @@
       switch (code) {
         case KEY.RIGHT: case KEY.FF: seek(SEEK_FORWARD); return true;
         case KEY.LEFT: case KEY.RW: seek(-SEEK_BACK); return true;
-        case KEY.ENTER: case KEY.PLAY_PAUSE: togglePlay(); return true;
+        case KEY.ENTER: if (ccFocused) toggleCaptions(); else togglePlay(); return true;
+        case KEY.PLAY_PAUSE: togglePlay(); return true;
         case KEY.PLAY: if (!isPlaying()) togglePlay(); return true;
         case KEY.PAUSE: if (isPlaying()) togglePlay(); return true;
-        case KEY.DOWN: if (!jumpChapter(true)) showOverlay(false); return true;
-        case KEY.UP: if (!jumpChapter(false)) showOverlay(false); return true;
+        case KEY.DOWN:
+          if (pausedUi) { ccFocused = true; updateCc(); showOverlay(true); return true; }
+          if (!jumpChapter(true)) showOverlay(false);
+          return true;
+        case KEY.UP:
+          if (pausedUi) { ccFocused = false; updateCc(); showOverlay(true); return true; }
+          if (!jumpChapter(false)) showOverlay(false);
+          return true;
         case KEY.BACK:
           // webOS may already turn Back into history.back() itself; only step
           // back here if that did not happen, or Back would leave the app.
@@ -2120,12 +2377,15 @@
     }
 
     document.getElementById("clickLayer").addEventListener("click", togglePlay);
+    ccBtn.addEventListener("click", function (e) { e.stopPropagation(); ccFocused = true; toggleCaptions(); updateCc(); });
     window.addEventListener("popstate", function () {
       clearTimeout(backTimer);
       if (profilesOpen) closeProfiles();
       else if (placesOpen) closePlaces();
       else if (menuOpen) closeMenu();
       else if (current) closePlayer();
+      else if (pendingPlace) { var target = pendingPlace; pendingPlace = null; showPlace(target); }
+      else if (place.kind === "channel") showPlace(place.back); // Back from a channel's videos
       else if (place.kind !== "main") showPlace(MAIN); // Back from another place
 
     });
@@ -2202,8 +2462,7 @@
       if (!moved || current || menuOpen || profilesOpen || placesOpen) return;
       var target = e.target && e.target.closest ? e.target : null;
       if (!target) return;
-      var top = target.closest("#placeBtn, #profileBtn, #refreshBtn");
-      if (top) { var at = topButtons().indexOf(top); if (focus.s !== "top" || focus.i !== at) focusTop(true, at); return; }
+      if (target.closest("#placeBtn")) { if (focus.s !== "top") focusTop(true, 0); return; }
       var timeBtn = target.closest(".sched-btn");
       if (timeBtn) {
         var rowCard = timeBtn.closest(".sched-row").querySelector(".card");
@@ -2222,6 +2481,7 @@
 
     window.addEventListener("pagehide", function () { saveProgress(true); });
 
+    showPlaceName();
     loadContinue().then(loadLater).then(loadMore);
     loadProfiles();
   })();
