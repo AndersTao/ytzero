@@ -7,19 +7,22 @@ import { scheduledStartFrom } from "./youtubeVideoAvailability";
 describe("a premiere that has not gone out yet", () => {
   // As the watch page answered for a premiere, a day and a half before it
   // started: no length, not playable, and a start time on the slate.
+  // The start is a day and a half from now: a fixed date stops being upcoming once it has passed.
+  const startsAt = Math.floor(Date.now() / 1000) + 32 * 60 * 60;
+  const startsAtText = new Date(startsAt * 1000).toISOString().slice(0, 19).replace("T", " ");
   const premiere = {
     videoDetails: { videoId: "T7otq1M6b-s", title: "Nintendo and the Minnesota State Lottery", channelId: "UC1", author: "Someone", shortDescription: "", lengthSeconds: "0", isUpcoming: true, isLiveContent: false },
     playabilityStatus: {
       status: "LIVE_STREAM_OFFLINE",
       reason: "Premieres in 32 hours",
-      liveStreamability: { liveStreamabilityRenderer: { offlineSlate: { liveStreamOfflineSlateRenderer: { scheduledStartTime: "1796328000" } } } },
+      liveStreamability: { liveStreamabilityRenderer: { offlineSlate: { liveStreamOfflineSlateRenderer: { scheduledStartTime: String(startsAt) } } } },
     },
   };
 
   test("is upcoming, with when it starts", () => {
     const info = videoInfoFromPlayerResponse("T7otq1M6b-s", premiere);
     expect(info.liveStatus).toBe("upcoming");
-    expect(info.scheduledStart).toBe("2026-12-03 20:00:00");
+    expect(info.scheduledStart).toBe(startsAtText);
     expect(info.duration).toBe(null);
   });
 
