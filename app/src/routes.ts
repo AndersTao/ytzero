@@ -37,7 +37,7 @@ import { registerHistoryRoutes } from "./routes/historyRoutes";
 import { registerBookmarkRoutes } from "./routes/bookmarkRoutes";
 import { registerUserPlaylistRoutes } from "./routes/userPlaylistRoutes";
 import { registerPlaylistOrderRoute } from "./routes/playlistOrderRoute";
-import { registerSavedForLaterRoutes } from "./routes/savedForLaterRoutes";
+import { registerSavedForLaterRoutes } from "./routes/savedForLaterRoutes"; import { registerOfflinePlayRoutes } from "./routes/offlinePlayRoutes";
 import { registerBackupRoutes } from "./routes/backupRoutes";
 import { registerFeedRoutes } from "./routes/feedRoutes";
 import { registerFeedBuilderRoutes } from "./routes/feedBuilderRoutes";
@@ -360,7 +360,7 @@ registerSkipSegmentRoutes(api, currentUserId);
 registerVideoRoutes(api, { currentUserId, isAdmin, attachTags });
 registerTranscriptRoutes(api, currentUserId);
 
-registerVideoActionRoutes(api, currentUserId);
+registerVideoActionRoutes(api, currentUserId); registerOfflinePlayRoutes(api, currentUserId);
 registerPlaybackRoutes(api, currentUserId);
 registerNativePlaybackRoutes(api, currentUserId);
 

@@ -180,7 +180,10 @@ final class PlayerPresenter: NSObject, AVPictureInPictureControllerDelegate {
                 if !finishedBefore, model.finished { onFinished?() }
                 // Kept on this device: the position is kept there too, and
                 // handed to the server once it can be reached.
-                OfflineStore.shared.played(watched, finished: model.finished, client: client)
+                let play = model.localStart.flatMap { start in
+                    model.unreportedSeconds >= 1 ? APIClient.OfflinePlay(startedAt: start, seconds: model.unreportedSeconds) : nil
+                }
+                OfflineStore.shared.played(watched, finished: model.finished, play: play, client: client)
                 onClose?(watched)
             }
         }

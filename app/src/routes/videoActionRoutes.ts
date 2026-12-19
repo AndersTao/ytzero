@@ -1,7 +1,7 @@
 import type { Context, Hono } from "hono";
 import { database } from "../database";
 import { log } from "../logger";
-import { childLocalOnly, isChildUser, recordWatchTick } from "../childTime";
+import { childLocalOnly, finishWatchClock, isChildUser, recordWatchTick, startWatchClock } from "../childTime";
 import { computeShowFrom } from "../scheduleTime";
 import { recordSchedulingSignal } from "../contentSignals";
 import { refreshDiscoveryInBackground } from "../plugins";
@@ -114,6 +114,7 @@ api.post("/videos/:id/watch", async (c) => {
   const body = await c.req.json().catch(() => ({})) as { playback_context?: unknown };
   if (body.playback_context !== undefined) await savePlaybackContext(uid, id, body.playback_context);
   await database.prepare("INSERT INTO history (video_id, user_id) VALUES (?, ?)").run(id, uid);
+  await startWatchClock(uid, id);
   refreshDiscoveryInBackground(uid);
   return c.json({ ok: true, recorded: true });
 });
@@ -132,6 +133,7 @@ api.post("/videos/:id/complete", async (c) => {
       throw error;
     }
   }
+  await finishWatchClock(uid, id);
   await completeVideo(uid, id);
   refreshDiscoveryInBackground(uid);
   return c.json({ ok: true });
@@ -187,11 +189,13 @@ api.put("/videos/:id/progress", async (c) => {
   const id = c.req.param("id");
   const { position, duration } = await c.req.json() as { position: number; duration: number };
   if (!await videoExistsStmt.get(id)) return c.json({ error: "not found" }, 404);
+  const before = await database.prepare("SELECT watch_position FROM user_videos WHERE user_id = ? AND video_id = ?")
+    .get(uid, id) as { watch_position: number | null } | null;
   await database.prepare(
     `INSERT INTO user_videos (user_id, video_id, watch_position, watch_duration) VALUES (?, ?, ?, ?)
      ON CONFLICT(user_id, video_id) DO UPDATE SET watch_position = excluded.watch_position, watch_duration = excluded.watch_duration`
   ).run(uid, id, position, duration);
-  await recordWatchTick(uid, id);
+  await recordWatchTick(uid, id, Number(position) - Number(before?.watch_position ?? 0));
   refreshDiscoveryInBackground(uid);
   return c.json({ ok: true });
 });
