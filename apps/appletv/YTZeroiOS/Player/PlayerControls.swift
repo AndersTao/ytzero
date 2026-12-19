@@ -173,7 +173,7 @@ struct PlayerControls: View {
                 }
                 .accessibilityLabel(Text("Picture in picture"))
             }
-            AirPlayButton()
+            AirPlayButton(isPlayingExternally: model.player?.isExternalPlaybackActive == true)
                 .frame(width: 44, height: 44)
             Spacer()
         }
@@ -385,15 +385,41 @@ private struct SkipMark: View {
     }
 }
 
-/// AVKit's AirPlay picker, which lists the receivers and switches to one.
-private struct AirPlayButton: UIViewRepresentable {
+/// AVKit's AirPlay picker, blue while the video plays over AirPlay.
+private struct AirPlayButton: View {
+    /// The picture itself is on another screen.
+    let isPlayingExternally: Bool
+    @State private var soundOverAirPlay = Self.routeIsAirPlay
+
+    var body: some View {
+        RoutePicker(isActive: isPlayingExternally || soundOverAirPlay)
+            .onReceive(
+                NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification).receive(on: DispatchQueue.main)
+            ) { _ in
+                soundOverAirPlay = Self.routeIsAirPlay
+            }
+    }
+
+    private static var routeIsAirPlay: Bool {
+        AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay }
+    }
+}
+
+/// The picker button itself lists the receivers and switches to one. It calls
+/// itself active for any sound that leaves the device, AirPods and other
+/// Bluetooth headphones included, so its active colour is only set apart from
+/// the plain one when this app says so.
+private struct RoutePicker: UIViewRepresentable {
+    let isActive: Bool
+
     func makeUIView(context: Context) -> AVRoutePickerView {
         let view = AVRoutePickerView()
         view.tintColor = .white
-        view.activeTintColor = .systemBlue
         view.prioritizesVideoDevices = true
         return view
     }
 
-    func updateUIView(_ view: AVRoutePickerView, context: Context) {}
+    func updateUIView(_ view: AVRoutePickerView, context: Context) {
+        view.activeTintColor = isActive ? .systemBlue : .white
+    }
 }
