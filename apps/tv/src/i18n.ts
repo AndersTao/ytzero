@@ -1,4 +1,5 @@
 import type { Language } from "./types";
+import { da } from "./da";
 import { searchMessages } from "./searchMessages";
 import { emptyMessages } from "./emptyMessages";
 import { libraryMessages } from "./libraryMessages";
@@ -22,6 +23,7 @@ type DeviceSettingsMessages = {
 };
 
 const deviceSettingsMessages: Record<Language, DeviceSettingsMessages> = {
+  da: da.deviceSettings,
   en: {
     devicePlayback: "Playback", openDetailsFirst: "Open details before playback", openDetailsFirstHint: "Applies to this television. By default, selecting a video starts playback immediately.",
     deviceSettingsTitle: "Settings", deviceSettingsDescription: "Connection and session settings for this television.", connection: "Connection", currentInstance: "Current instance", changeInstanceHint: "Forget this address and connect the television to another YT Zero instance.", session: "Session", signOutHint: "Remove this television's access to the current profile.", more: "More", less: "Less",
@@ -76,6 +78,7 @@ type NavigationMessages = {
 };
 
 const navigationMessages: Record<Language, NavigationMessages> = {
+  da: da.navigation,
   en: { navToday: "Main", navRecommendations: "Recommendations", navShorts: "Shorts", navLive: "Live", navWatchlist: "Scheduled", navFollowedPlaylists: "Followed playlists", navDownloads: "Downloads", navLiked: "Liked", navHistory: "History", navBookmarks: "Bookmarks", navArchive: "Rejected", navSettings: "Settings" },
   pl: { navToday: "Główna", navRecommendations: "Rekomendacje", navShorts: "Shorts", navLive: "Na żywo", navWatchlist: "Zaplanowane", navFollowedPlaylists: "Obserwowane playlisty", navDownloads: "Pobrane", navLiked: "Polubione", navHistory: "Historia", navBookmarks: "Zakładki", navArchive: "Odrzucone", navSettings: "Ustawienia" },
   de: { navToday: "Start", navRecommendations: "Empfehlungen", navShorts: "Shorts", navLive: "Live", navWatchlist: "Geplant", navFollowedPlaylists: "Gefolgte Playlists", navDownloads: "Downloads", navLiked: "Favoriten", navHistory: "Verlauf", navBookmarks: "Lesezeichen", navArchive: "Archiv", navSettings: "Einstellungen" },
@@ -102,6 +105,7 @@ type ProfileMessages = {
 };
 
 const profileMessages: Record<Language, ProfileMessages> = {
+  da: da.profile,
   en: { profiles: "Profiles", currentProfile: "Current profile", switchProfile: "Switch profile", switchingProfile: "Switching…", enterProfilePin: "Enter PIN to switch", enterChildLockPin: "Enter the child lock PIN", invalidPin: "The PIN is incorrect. Try again.", profileLocked: "This profile is locked", incognitoMode: "Incognito mode", incognitoModeHint: "Do not save watch history, progress, or viewing insights on this television.", cancel: "Cancel" },
   pl: { profiles: "Profile", currentProfile: "Bieżący profil", switchProfile: "Zmień profil", switchingProfile: "Przełączanie…", enterProfilePin: "Wpisz PIN, aby przełączyć", enterChildLockPin: "Wpisz PIN blokady rodzicielskiej", invalidPin: "PIN jest nieprawidłowy. Spróbuj ponownie.", profileLocked: "Ten profil jest zablokowany", incognitoMode: "Tryb incognito", incognitoModeHint: "Nie zapisuj historii, postępu ani statystyk oglądania na tym telewizorze.", cancel: "Anuluj" },
   de: { profiles: "Profile", currentProfile: "Aktuelles Profil", switchProfile: "Profil wechseln", switchingProfile: "Profil wird gewechselt…", enterProfilePin: "PIN zum Wechseln eingeben", enterChildLockPin: "Kindersicherungs-PIN eingeben", invalidPin: "Die PIN ist falsch. Versuche es erneut.", profileLocked: "Dieses Profil ist gesperrt", incognitoMode: "Inkognitomodus", incognitoModeHint: "Wiedergabeverlauf, Fortschritt und Wiedergabestatistiken auf diesem Fernseher nicht speichern.", cancel: "Abbrechen" },
@@ -123,6 +127,7 @@ type BookmarkMessages = {
 };
 
 const bookmarkMessages: Record<Language, BookmarkMessages> = {
+  da: da.bookmark,
   en: { bookmarksDescription: "Saved moments with enough context to pick up exactly where you left off.", loadingBookmarks: "Loading bookmarks…", bookmarksEmpty: "No bookmarks yet", bookmarksEmptyHint: "Open a video and use the more actions menu to save a timestamp and a short note.", bookmarksLoadError: "Bookmarks could not be loaded.", bookmarkSavedMoment: "Saved moment" },
   pl: { bookmarksDescription: "Zapisane momenty z kontekstem, który pozwala wrócić dokładnie tam, gdzie chcesz.", loadingBookmarks: "Ładowanie zakładek…", bookmarksEmpty: "Nie masz jeszcze zakładek", bookmarksEmptyHint: "Otwórz film i użyj menu Więcej, aby zapisać czas oraz krótką notatkę.", bookmarksLoadError: "Nie udało się wczytać zakładek.", bookmarkSavedMoment: "Zapisany moment" },
   de: { bookmarksDescription: "Gespeicherte Momente mit genügend Kontext, um genau dort weiterzumachen.", loadingBookmarks: "Lesezeichen werden geladen…", bookmarksEmpty: "Noch keine Lesezeichen", bookmarksEmptyHint: "Öffne ein Video und speichere über das Menü Weitere Aktionen einen Zeitpunkt und eine kurze Notiz.", bookmarksLoadError: "Lesezeichen konnten nicht geladen werden.", bookmarkSavedMoment: "Gespeicherter Moment" },
@@ -148,6 +153,7 @@ type ChannelMessages = {
 };
 
 const channelMessages: Record<Language, ChannelMessages> = {
+  da: da.channel,
   en: { loadingChannel: "Loading channel…", channelLoadError: "The channel could not be loaded.", videos: "Videos", subscribers: "subscribers", follow: "Follow", unfollow: "Unfollow", channelInactive: "Channel syncing is disabled in the main instance settings.", channelFollowError: "The subscription could not be changed.", channelVideosEmpty: "No videos from this channel.", channelShortsEmpty: "No Shorts from this channel." },
   pl: { loadingChannel: "Ładowanie kanału…", channelLoadError: "Nie udało się wczytać kanału.", videos: "Filmy", subscribers: "subskrybentów", follow: "Obserwuj", unfollow: "Przestań obserwować", channelInactive: "Synchronizacja kanału jest wyłączona w ustawieniach głównej instancji.", channelFollowError: "Nie udało się zmienić obserwowania kanału.", channelVideosEmpty: "Brak filmów z tego kanału.", channelShortsEmpty: "Brak Shortsów z tego kanału." },
   de: { loadingChannel: "Kanal wird geladen…", channelLoadError: "Der Kanal konnte nicht geladen werden.", videos: "Videos", subscribers: "Abonnenten", follow: "Folgen", unfollow: "Entfolgen", channelInactive: "Die Kanalsynchronisierung ist in den Einstellungen der Hauptinstanz deaktiviert.", channelFollowError: "Das Abonnement konnte nicht geändert werden.", channelVideosEmpty: "Keine Videos von diesem Kanal.", channelShortsEmpty: "Keine Shorts von diesem Kanal." },
@@ -175,6 +181,7 @@ type PlaybackMessages = {
 };
 
 const playbackMessages: Record<Language, PlaybackMessages> = {
+  da: da.playback,
   "en": {
     playVideo: "Play",
     resumePlayback: "Resume",
@@ -328,6 +335,7 @@ type WatchMessages = {
 };
 
 const watchMessages: Record<Language, WatchMessages> = {
+  da: da.watch,
   en: { loadingVideo: "Loading video…", videoLoadError: "This video could not be loaded.", tryAgain: "Try again", markUnwatched: "Mark unwatched", like: "Like", unlike: "Unlike", scheduleToday: "Plan for today", removeSchedule: "Remove from planned", restoreVideo: "Restore", descriptionTitle: "Description", relatedVideos: "Up next", commentsTitle: "Comments", loadComments: "Load comments", loadingComments: "Loading comments…", commentsEmpty: "No comments to show.", commentsLoadError: "Comments could not be loaded.", views: "views", membersOnly: "Members only", privateVideo: "Private", pinnedComment: "Pinned", creatorComment: "Creator" },
   pl: { loadingVideo: "Ładowanie filmu…", videoLoadError: "Nie udało się wczytać tego filmu.", tryAgain: "Spróbuj ponownie", markUnwatched: "Oznacz jako nieobejrzane", like: "Polub", unlike: "Usuń polubienie", scheduleToday: "Zaplanuj na dziś", removeSchedule: "Usuń z zaplanowanych", restoreVideo: "Przywróć", descriptionTitle: "Opis", relatedVideos: "Obejrzyj następnie", commentsTitle: "Komentarze", loadComments: "Wczytaj komentarze", loadingComments: "Ładowanie komentarzy…", commentsEmpty: "Brak komentarzy do wyświetlenia.", commentsLoadError: "Nie udało się wczytać komentarzy.", views: "wyświetleń", membersOnly: "Tylko dla wspierających", privateVideo: "Prywatny", pinnedComment: "Przypięty", creatorComment: "Twórca" },
   de: { loadingVideo: "Video wird geladen…", videoLoadError: "Dieses Video konnte nicht geladen werden.", tryAgain: "Erneut versuchen", markUnwatched: "Als ungesehen markieren", like: "Gefällt mir", unlike: "Gefällt mir entfernen", scheduleToday: "Für heute planen", removeSchedule: "Aus Geplant entfernen", restoreVideo: "Wiederherstellen", descriptionTitle: "Beschreibung", relatedVideos: "Als Nächstes", commentsTitle: "Kommentare", loadComments: "Kommentare laden", loadingComments: "Kommentare werden geladen…", commentsEmpty: "Keine Kommentare vorhanden.", commentsLoadError: "Kommentare konnten nicht geladen werden.", views: "Aufrufe", membersOnly: "Nur für Mitglieder", privateVideo: "Privat", pinnedComment: "Angeheftet", creatorComment: "Ersteller" },
@@ -357,6 +365,7 @@ type VideoActionMessages = {
 };
 
 const videoActionMessages: Record<Language, VideoActionMessages> = {
+  da: da.videoAction,
   en: { videoActions: "Video actions", goToChannel: "Go to channel", scheduleVideo: "Plan video", scheduleTonight: "Plan for tonight", scheduleTomorrow: "Plan for tomorrow", scheduleTomorrowEvening: "Plan for tomorrow evening", scheduleWeekend: "Plan for the weekend", addToPlaylist: "Add to playlist", downloadVideo: "Download", cancelDownload: "Cancel download", loadingPlaylists: "Loading playlists…", playlistsEmpty: "You do not have any personal playlists yet.", savingAction: "Saving action…", removeFromHistory: "Remove from history" },
   pl: { videoActions: "Akcje filmu", goToChannel: "Przejdź na kanał", scheduleVideo: "Zaplanuj film", scheduleTonight: "Zaplanuj na wieczór", scheduleTomorrow: "Zaplanuj na jutro", scheduleTomorrowEvening: "Zaplanuj na jutro wieczorem", scheduleWeekend: "Zaplanuj na weekend", addToPlaylist: "Dodaj do playlisty", downloadVideo: "Pobierz", cancelDownload: "Anuluj pobieranie", loadingPlaylists: "Ładowanie playlist…", playlistsEmpty: "Nie masz jeszcze żadnych osobistych playlist.", savingAction: "Zapisywanie działania…", removeFromHistory: "Usuń z historii" },
   de: { videoActions: "Videoaktionen", goToChannel: "Zum Kanal", scheduleVideo: "Video planen", scheduleTonight: "Für heute Abend planen", scheduleTomorrow: "Für morgen planen", scheduleTomorrowEvening: "Für morgen Abend planen", scheduleWeekend: "Für das Wochenende planen", addToPlaylist: "Zur Playlist hinzufügen", downloadVideo: "Herunterladen", cancelDownload: "Download abbrechen", loadingPlaylists: "Playlists werden geladen…", playlistsEmpty: "Du hast noch keine persönlichen Playlists.", savingAction: "Aktion wird gespeichert…", removeFromHistory: "Aus dem Verlauf entfernen" },
@@ -431,6 +440,7 @@ export type TranslationKey = keyof Messages;
 export type Translate = (key: TranslationKey) => string;
 
 const messages: Record<Language, Messages> = {
+  da: da.all,
   en,
   pl: {
     ...deviceSettingsMessages.pl,
@@ -617,7 +627,7 @@ const messages: Record<Language, Messages> = {
   },
 };
 
-const supported = new Set<Language>(["en", "pl", "de", "fr", "es", "pt-BR", "ru", "ja", "hu"]);
+const supported = new Set<Language>(["en", "pl", "de", "fr", "es", "pt-BR", "ru", "ja", "hu", "da"]);
 
 export function deviceLanguage(): Language {
   const locale = Intl.DateTimeFormat().resolvedOptions().locale;
@@ -636,5 +646,5 @@ export function translator(language: Language): Translate {
 
 export const localeTags: Record<Language, string> = {
   en: "en-US", pl: "pl-PL", de: "de-DE", fr: "fr-FR", es: "es-ES",
-  "pt-BR": "pt-BR", ru: "ru-RU", ja: "ja-JP", hu: "hu-HU",
+  "pt-BR": "pt-BR", ru: "ru-RU", ja: "ja-JP", hu: "hu-HU", da: "da-DK",
 };

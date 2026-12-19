@@ -1,4 +1,5 @@
 import type { Language } from "./types";
+import { da } from "./da";
 
 const en = {
   appleProfilesTitle: "Apple TV profiles",
@@ -17,6 +18,7 @@ const en = {
 };
 type Messages = Record<keyof typeof en, string>;
 export const systemProfileMessages: Record<Language, Messages> = {
+  da: da.systemProfile,
   en,
   pl: {
     appleProfilesTitle: "Profile Apple TV",

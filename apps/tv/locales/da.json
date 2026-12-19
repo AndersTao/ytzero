@@ -1,0 +1,5 @@
+{
+  "ios": {
+    "NSLocalNetworkUsageDescription": "YT Zero finder din server på det lokale netværk, så du kan forbinde dette tv uden at skrive en adresse."
+  }
+}

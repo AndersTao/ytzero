@@ -26,6 +26,7 @@ Keep upstream's files as close to theirs as possible; one line that calls into a
 | Jellyfin API, older client tokens | `app/src/compat/jellyfin/`, `app/src/compat/earlierClientTokens.ts` |
 | Texts in every language but Danish | `ui/src/i18n/locales/fork.ts` |
 | Danish, upstream's texts included | `ui/src/i18n/locales/da.ts`, `"da"` in `app/src/serverMessages.ts` |
+| Danish in the Android TV app | `apps/tv/src/da.ts`, `apps/tv/locales/da.json` |
 | Limits for files the fork adds lines to | `scripts/forkLargeFiles.ts` |
 | Apps | `apps/appletv` (Apple TV, iPhone, iPad, Safari), `apps/webos` (LG), `ui/public/tv.html` |
 

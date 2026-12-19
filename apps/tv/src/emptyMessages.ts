@@ -1,5 +1,6 @@
 // Empty-page copy mirrors the corresponding web catalogue.
 import type { Language } from "./types";
+import { da } from "./da";
 const en = {
   "tvEmptyFeedEmptyCaughtUpTitle": "Well, look at that. All caught up.",
   "tvEmptyFeedEmptyCaughtUpDescription": "Nothing left waiting for you. New videos will show up when they’re ready.",
@@ -27,6 +28,7 @@ const en = {
   "tvEmptyFollowedPlaylistsEmptyDescription": "Follow a playlist and its new videos will drop straight into your feed."
 };
 export const emptyMessages: Record<Language, Record<keyof typeof en, string>> = {
+  da: da.empty,
   "en": {
     "tvEmptyFeedEmptyCaughtUpTitle": "Well, look at that. All caught up.",
     "tvEmptyFeedEmptyCaughtUpDescription": "Nothing left waiting for you. New videos will show up when they’re ready.",

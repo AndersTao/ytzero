@@ -1,10 +1,12 @@
 import type { Language } from "./types";
+import { da } from "./da";
 const en = {
   searchStartTitle: "What would you like to watch?", searchStartHint: "Enter a title, topic or channel name above.", searchEmptyHint: "Try a shorter phrase or a different spelling.",
   searchTitle: "Search", searchHint: "Search videos and channels", searchLibrary: "In your library", searchYoutube: "On YouTube",
   searchChannels: "Channels", searchEmpty: "No results for this search.", searchError: "Search could not be completed. Try again.", searchLoading: "Searching…", searchClear: "Clear search",
 };
 export const searchMessages: Record<Language, typeof en> = {
+  da: da.search,
   en,
   pl: { searchStartTitle: "Co dziś oglądamy?", searchStartHint: "Wpisz wyżej tytuł, temat lub nazwę kanału.", searchEmptyHint: "Spróbuj krótszej frazy lub innej pisowni.", searchTitle: "Szukaj", searchHint: "Szukaj filmów i kanałów", searchLibrary: "W Twojej bibliotece", searchYoutube: "W YouTube", searchChannels: "Kanały", searchEmpty: "Brak wyników dla tego wyszukiwania.", searchError: "Nie udało się wyszukać. Spróbuj ponownie.", searchLoading: "Wyszukiwanie…", searchClear: "Wyczyść wyszukiwanie" },
   de: { searchStartTitle: "Was möchtest du ansehen?", searchStartHint: "Gib oben einen Titel, ein Thema oder einen Kanalnamen ein.", searchEmptyHint: "Versuche einen kürzeren Suchbegriff oder eine andere Schreibweise.", searchTitle: "Suchen", searchHint: "Videos und Kanäle suchen", searchLibrary: "In deiner Bibliothek", searchYoutube: "Auf YouTube", searchChannels: "Kanäle", searchEmpty: "Keine Ergebnisse für diese Suche.", searchError: "Die Suche ist fehlgeschlagen. Versuche es erneut.", searchLoading: "Suche läuft…", searchClear: "Suche löschen" },
