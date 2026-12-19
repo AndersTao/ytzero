@@ -21,6 +21,7 @@ import { ABOUT_DB_TTL, ageMs, PLAYLISTS_DB_TTL } from "../routeCache";
 import { registerChannelSyncRoutes, registerSingleChannelSyncRoute } from "./channelSyncRoutes";
 import { registerChannelPostRoutes } from "./channelPostRoutes";
 import { normalizePlaybackSpeed } from "../../../shared/playbackSpeeds";
+import { isLocalChannelId } from "../localChannels";
 type ApiEnvironment = { Variables: { userId: number; sessionAdmin?: boolean; profileAdmin?: boolean } };
 type Api = Hono<ApiEnvironment>;
 type ApiContext = Context<ApiEnvironment>;
@@ -63,6 +64,7 @@ function serializeChannel(ch: any) {
 }
 
 async function channelSyncIsDisabled(channelId: string): Promise<boolean> {
+  if (isLocalChannelId(channelId)) return true;
   const row = await database.prepare("SELECT manual_status FROM channels WHERE channel_id=?").get(channelId) as { manual_status: string } | null;
   return Boolean(row && row.manual_status !== "active");
 }
@@ -71,26 +73,28 @@ api.get("/channels", async (c) => {
   const uid = currentUserId(c);
   const channels = await database.prepare(
     `SELECT ch.*, uc.added_at AS subscribed_at, uc.playback_speed, uc.caption_mode, uc.caption_language, uc.members_only_visibility, uc.shorts_feed_visibility, uc.live_feed_visibility,
-       (SELECT MAX(v.published_at) FROM videos v WHERE v.channel_id = ch.channel_id) AS latest_video_at,
-       (SELECT COUNT(*) FROM videos v WHERE v.channel_id = ch.channel_id) AS video_count
+       (SELECT MAX(v.published_at) FROM videos v WHERE v.channel_id = ch.channel_id AND v.is_private = 0 AND v.is_unavailable = 0) AS latest_video_at,
+       (SELECT COUNT(*) FROM videos v WHERE v.channel_id = ch.channel_id AND v.is_private = 0 AND v.is_unavailable = 0) AS video_count
      FROM channels ch
      JOIN user_channels uc ON uc.channel_id = ch.channel_id AND uc.user_id = ? AND uc.followed = 1
      WHERE ch.external = 0 ORDER BY COALESCE(ch.custom_title, ch.title) COLLATE NOCASE`
   ).all(uid) as any[];
   const tags = await database
     .prepare(
-      `SELECT ct.channel_id, t.id, t.name, t.color FROM channel_tags ct JOIN tags t ON t.id = ct.tag_id AND t.user_id = ?`
+      `SELECT ct.channel_id, t.id, t.name, t.color FROM channel_tags ct JOIN tags t ON t.id = ct.tag_id AND t.user_id = ? ORDER BY t.name COLLATE NOCASE, t.id`
     )
     .all(uid) as any[];
   return c.json({
-    channels: channels.map((ch) => ({
+    // The stored About and playlist JSON blobs are channel-page caches; the list never shows them,
+    // and with hundreds of subscriptions they made up most of a multi-megabyte response.
+    channels: channels.map(({ about_json, playlists_json: _playlists, ...ch }) => ({
       ...serializeChannel(ch),
       // This endpoint only returns subscriptions of the active profile. Do not
       // leak the legacy global channels.followed value into profile UI state.
       followed: 1,
       ...(() => {
         try {
-          const about = JSON.parse(ch.about_json ?? "{}") as { handle?: unknown; description?: unknown };
+          const about = JSON.parse(about_json ?? "{}") as { handle?: unknown; description?: unknown };
           return {
             handle: typeof about.handle === "string" ? about.handle : "",
             description: typeof about.description === "string" ? about.description : "",
@@ -106,6 +110,17 @@ api.get("/channels", async (c) => {
     // already has channels/videos from another profile or an import.
     instance_has_data: await instanceHasData(),
   });
+});
+
+// What the main feed needs to choose between the feed, "follow something" and the full
+// onboarding, without loading every subscription.
+api.get("/channels/subscription-state", async (c) => {
+  const uid = currentUserId(c);
+  const following = await database.prepare(
+    `SELECT 1 FROM user_channels uc JOIN channels ch ON ch.channel_id = uc.channel_id
+     WHERE uc.user_id = ? AND uc.followed = 1 AND ch.external = 0 LIMIT 1`
+  ).get(uid);
+  return c.json({ has_subscriptions: Boolean(following), instance_has_data: await instanceHasData() });
 });
 
 api.post("/channels", async (c) => {
@@ -182,6 +197,50 @@ api.put("/channels/:id/status", async (c) => {
   if (result.changes === 0) return c.json({ error: "not found" }, 404);
   log.info("channel.manual_status_changed", { channelId, status });
   return c.json({ ok: true, status });
+});
+
+api.post("/channels/tags/bulk", async (c) => {
+  const uid = currentUserId(c);
+  const body = await c.req.json().catch(() => ({})) as { channel_ids?: unknown; tag_ids?: unknown; operation?: unknown };
+  const { channel_ids: channelIds, tag_ids: tagIds, operation } = body;
+  if (!Array.isArray(channelIds) || channelIds.length < 1 || channelIds.length > 500
+    || channelIds.some((id) => typeof id !== "string" || !id || id.length > 128)
+    || new Set(channelIds).size !== channelIds.length
+    || !Array.isArray(tagIds) || tagIds.length < 1 || tagIds.length > 100
+    || tagIds.some((id) => !Number.isSafeInteger(id) || id < 1)
+    || new Set(tagIds).size !== tagIds.length
+    || (operation !== "add" && operation !== "remove")) {
+    return c.json({ error: "invalid bulk tag selection" }, 400);
+  }
+  const channelPlaceholders = channelIds.map(() => "?").join(",");
+  const tagPlaceholders = tagIds.map(() => "?").join(",");
+  const ownedChannels = await database.prepare(
+    `SELECT COUNT(*) AS count FROM user_channels uc JOIN channels ch ON ch.channel_id=uc.channel_id
+     WHERE uc.user_id=? AND uc.followed=1 AND ch.external=0 AND uc.channel_id IN (${channelPlaceholders})`
+  ).get(uid, ...channelIds) as { count: number };
+  const ownedTags = await database.prepare(
+    `SELECT COUNT(*) AS count FROM tags WHERE user_id=? AND id IN (${tagPlaceholders})`
+  ).get(uid, ...tagIds) as { count: number };
+  if (Number(ownedChannels.count) !== channelIds.length || Number(ownedTags.count) !== tagIds.length) {
+    return c.json({ error: "channels or tags not found in this profile" }, 404);
+  }
+  await database.transaction(async () => {
+    const add = database.prepare("INSERT OR IGNORE INTO channel_tags(channel_id,tag_id) VALUES(?,?)");
+    const propagate = database.prepare("INSERT OR IGNORE INTO video_tags(video_id,tag_id,source) SELECT video_id,?,'channel' FROM videos WHERE channel_id=?");
+    const remove = database.prepare("DELETE FROM channel_tags WHERE channel_id=? AND tag_id=?");
+    const unpropagate = database.prepare("DELETE FROM video_tags WHERE tag_id=? AND source='channel' AND video_id IN (SELECT video_id FROM videos WHERE channel_id=?)");
+    for (const channelId of channelIds) for (const tagId of tagIds) {
+      if (operation === "add") {
+        await add.run(channelId, tagId);
+        await propagate.run(tagId, channelId);
+      } else {
+        await remove.run(channelId, tagId);
+        await unpropagate.run(tagId, channelId);
+      }
+    }
+  })();
+  refreshDiscoveryInBackground(uid);
+  return c.json({ ok: true });
 });
 
 api.post("/channels/:id/tags", async (c) => {
@@ -455,7 +514,7 @@ api.put("/channels/:id/speed", async (c) => {
   const value = !speed || speed === "default" ? null : normalizePlaybackSpeed(speed);
   if (speed && speed !== "default" && value === null) return c.json({ error: "invalid playback speed" }, 400);
   await database.prepare(
-    `INSERT INTO user_channels (user_id, channel_id, playback_speed) VALUES (?, ?, ?)
+    `INSERT INTO user_channels (user_id, channel_id, followed, playback_speed) VALUES (?, ?, 0, ?)
      ON CONFLICT(user_id, channel_id) DO UPDATE SET playback_speed = excluded.playback_speed`
   ).run(uid, c.req.param("id"), value);
   return c.json({ ok: true });
@@ -473,7 +532,7 @@ api.put("/channels/:id/captions", async (c) => {
     : null;
   if (mode === "language" && !captionLanguage) return c.json({ error: "valid caption language required" }, 400);
   await database.prepare(
-    `INSERT INTO user_channels (user_id, channel_id, caption_mode, caption_language) VALUES (?, ?, ?, ?)
+    `INSERT INTO user_channels (user_id, channel_id, followed, caption_mode, caption_language) VALUES (?, ?, 0, ?, ?)
      ON CONFLICT(user_id, channel_id) DO UPDATE SET caption_mode = excluded.caption_mode, caption_language = excluded.caption_language`
   ).run(currentUserId(c), c.req.param("id"), mode, captionLanguage);
   return c.json({ ok: true, mode, language: captionLanguage });
@@ -495,7 +554,7 @@ api.put("/channels/:id/members-only-feed", async (c) => {
   } as const;
   const [hideFromFeed, hideOnChannel] = values[visibility];
   await database.prepare(
-    `INSERT INTO user_channels (user_id, channel_id, hide_members_only_from_feed, hide_members_only_on_channel, members_only_visibility) VALUES (?, ?, ?, ?, ?)
+    `INSERT INTO user_channels (user_id, channel_id, followed, hide_members_only_from_feed, hide_members_only_on_channel, members_only_visibility) VALUES (?, ?, 0, ?, ?, ?)
      ON CONFLICT(user_id, channel_id) DO UPDATE SET hide_members_only_from_feed = excluded.hide_members_only_from_feed, hide_members_only_on_channel = excluded.hide_members_only_on_channel, members_only_visibility = excluded.members_only_visibility`
   ).run(currentUserId(c), c.req.param("id"), hideFromFeed, hideOnChannel, visibility);
   return c.json({ ok: true, visibility });
@@ -554,12 +613,12 @@ api.get("/channels/unfollowed", async (c) => {
 
 api.get("/channels/top", async (c) => {
   const uid = currentUserId(c);
+  // is_live: one lookup of the few live videos via idx_videos_live_status instead of
+  // scanning each followed channel's uploads.
   const rows = await database.prepare(`
     SELECT c.channel_id, COALESCE(c.custom_title, c.title) AS title, c.thumbnail, c.subscriber_count,
            COUNT(h.id) AS watch_count,
-           CASE WHEN EXISTS(
-             SELECT 1 FROM videos v WHERE v.channel_id = c.channel_id AND v.live_status = 'live'
-           ) THEN 1 ELSE 0 END AS is_live
+           CASE WHEN c.channel_id IN (SELECT lv.channel_id FROM videos lv WHERE lv.live_status = 'live') THEN 1 ELSE 0 END AS is_live
     FROM channels c
     JOIN user_channels uc ON uc.channel_id = c.channel_id AND uc.user_id = ${uid} AND uc.followed = 1
     JOIN videos vv ON vv.channel_id = c.channel_id
@@ -577,16 +636,19 @@ api.get("/channels/recent", async (c) => {
   // Sidebar ordering is navigation, not the main feed. Keep it stable by using
   // the latest regular upload regardless of the Shorts feed policy.
   const shortsFilter = "AND COALESCE(is_short, 0) = 0 AND COALESCE(is_unavailable, 0) = 0 AND COALESCE(is_private, 0) = 0";
+  // The latest regular upload per channel is found by walking idx_videos_channel_published
+  // from the newest date, so each channel costs a few index steps rather than a sort of all
+  // its videos. Uploads without a publication date sort after dated ones.
   const rows = await database.prepare(`
-    SELECT c.channel_id, COALESCE(c.custom_title, c.title) AS title, c.thumbnail,
-           (SELECT thumbnail FROM videos WHERE channel_id = c.channel_id ${shortsFilter} ORDER BY COALESCE(published_at, created_at) DESC LIMIT 1) AS latest_thumbnail,
-           (SELECT video_id FROM videos WHERE channel_id = c.channel_id ${shortsFilter} ORDER BY COALESCE(published_at, created_at) DESC LIMIT 1) AS latest_video_id
-    FROM channels c
-    JOIN user_channels uc ON uc.channel_id = c.channel_id AND uc.user_id = ? AND uc.followed = 1
-    ORDER BY COALESCE(
-      (SELECT published_at FROM videos WHERE channel_id = c.channel_id ${shortsFilter} ORDER BY COALESCE(published_at, created_at) DESC LIMIT 1),
-      '1970-01-01'
-    ) DESC
+    WITH latest AS (
+      SELECT c.channel_id, COALESCE(c.custom_title, c.title) AS title, c.thumbnail,
+             (SELECT video_id FROM videos WHERE channel_id = c.channel_id ${shortsFilter} ORDER BY published_at DESC, video_id DESC LIMIT 1) AS latest_video_id
+      FROM channels c
+      JOIN user_channels uc ON uc.channel_id = c.channel_id AND uc.user_id = ? AND uc.followed = 1
+    )
+    SELECT latest.channel_id, latest.title, latest.thumbnail, lv.thumbnail AS latest_thumbnail, latest.latest_video_id
+    FROM latest LEFT JOIN videos lv ON lv.video_id = latest.latest_video_id
+    ORDER BY COALESCE(lv.published_at, '1970-01-01') DESC
     LIMIT 20
   `).all(uid) as any[];
   return c.json({ channels: await attachWatchedState(uid, rows, (row) => row.latest_video_id) });

@@ -1,8 +1,9 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { createSession, validateSession } from "../../auth";
 import { database } from "../../database";
-import { mediaSecret } from "../invidious/media";
-import { profileForNameAndToken, stampStands, tokenStamp } from "../invidious/tokens";
+import { mediaSecret } from "../../mediaRelay/secret";
+import { profileForClientCredentials } from "../invidious/identity";
+import { clientTokenStamps, clientTokenStampStands } from "../invidious/tokens";
 export { clientFields, presentedToken } from "./headers";
 
 /**
@@ -34,9 +35,10 @@ const PREFIX = "jf1";
 
 /** Signs a profile in with its name and client token: the access token for this dialect, or nothing. */
 export async function signIn(name: string, password: string): Promise<{ accessToken: string; user: JellyfinUser } | null> {
-  const userId = await profileForNameAndToken(name, password);
+  const userId = name.trim() ? await profileForClientCredentials(name, password) : null;
   if (userId === null) return null;
-  const stamp = await tokenStamp(password);
+  const stamps = await clientTokenStamps(password);
+  const stamp = await clientTokenStampStands(userId, stamps[0]) ? stamps[0] : stamps[1];
   const payload = `${userId}.${stamp}`;
   return { accessToken: `${PREFIX}.${payload}.${await signature(payload)}`, user: await userFor(userId) };
 }
@@ -49,7 +51,7 @@ export async function userForAccessToken(token: string | null): Promise<Jellyfin
   const expected = await signature(`${id}.${stamp}`);
   if (presented.length !== expected.length || !timingSafeEqual(Buffer.from(presented), Buffer.from(expected))) return null;
   const userId = Number(id);
-  if (!Number.isInteger(userId) || userId <= 0 || !await stampStands(userId, stamp)) return null;
+  if (!Number.isInteger(userId) || userId <= 0 || !await clientTokenStampStands(userId, stamp)) return null;
   return userFor(userId);
 }
 

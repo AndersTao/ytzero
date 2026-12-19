@@ -4,14 +4,14 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { Bell, CalendarClock, Captions, ExternalLink, FileClock, Gauge, ListRestart, ListVideo, MessageSquareText, Plus, Radio, RefreshCw, Search, Star, UserMinus, UserPlus, Video as VideoIcon, X, Zap } from "lucide-react";
 import { api, type ChannelAbout, type ChannelManualStatus, type ChannelShortsFeedVisibility, type MembersOnlyVisibility, type PlaylistInfo, type Tag, type Video } from "../api";
 import { resolvePlaybackSpeeds } from "../../../shared/playbackSpeeds";
-import type { ChannelOpenSyncMode } from "../../../shared/channelSyncModes";
+import type { ChannelOpenSyncMode, ChannelSyncMode } from "../../../shared/channelSyncModes";
 import TagChip from "../components/TagChip";
 import TagCreateForm from "../components/TagCreateForm";
 import TagPickerMenu from "../components/TagPickerMenu";
 import Tooltip from "../components/Tooltip";
 import VideoCard from "../components/VideoCard";
 import { STATE_ONLY_FEEDBACK } from "../videoCardKeep";
-import { VideoGridSkeleton } from "../components/LoadingState";
+import { DelayedSkeleton, SectionHeaderSkeleton, VideoGridSkeleton } from "../components/LoadingState";
 import { img } from "../img";
 import { emit } from "../events";
 import { formatAddedVideos, formatPlaylistVideoCount, useI18n } from "../i18n";
@@ -32,12 +32,28 @@ type Tab = "videos" | "shorts" | "playlists" | "posts" | "processing";
 // Matches the server's default /feed page size.
 const CHANNEL_PAGE_SIZE = 40;
 
+function ChannelSearchSkeleton() {
+  return (
+    <DelayedSkeleton>
+      <div className="channel-content-search-results">
+        <section>
+          <SectionHeaderSkeleton />
+          <VideoGridSkeleton delay={0} showAvatar={false} />
+        </section>
+      </div>
+    </DelayedSkeleton>
+  );
+}
+
 export default function ChannelPage({ onPlay, shortsEnabled, channelOpenSync }: { onPlay: (v: Video) => void; shortsEnabled: boolean; channelOpenSync: ChannelOpenSyncMode }) {
   const { t, language, locale, timeZone } = useI18n();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const local = id?.startsWith("local:") ?? false;
+  const [localFolder, setLocalFolder] = useState<string | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
-  const requestedTab = (searchParams.get("tab") as Tab) ?? "videos"; const tab = !shortsEnabled && requestedTab === "shorts" ? "videos" : requestedTab;
+  const requestedTab = (searchParams.get("tab") as Tab) ?? "videos";
+  const tab = (local && requestedTab !== "videos") || (!shortsEnabled && requestedTab === "shorts") ? "videos" : requestedTab;
   const setTab = (t: Tab) => setSearchParams({ tab: t }, { replace: true });
   const [about, setAbout] = useState<ChannelAbout | null>(null);
   const [loadedBanner, setLoadedBanner] = useState<string | null>(null);
@@ -116,6 +132,8 @@ export default function ChannelPage({ onPlay, shortsEnabled, channelOpenSync }: 
     setSearchVideos([]);
     setChannelTags([]);
     setManualStatus("active");
+    setLocalFolder(null);
+    if (id.startsWith("local:")) api.localChannel(id).then((result) => setLocalFolder(result.folder_path)).catch(() => {});
     // Reset to the default tab only when switching channels — preserve an
     // incoming ?tab= (e.g. tab=playlists) on first load / deep links.
     if (prevIdRef.current && prevIdRef.current !== id) {
@@ -137,9 +155,8 @@ export default function ChannelPage({ onPlay, shortsEnabled, channelOpenSync }: 
       setChannelTags(r.channel.tags);
       setManualStatus(r.channel.manual_status ?? "active");
       setFollowed(r.channel.followed !== 0);
-      const enabled = r.channel.posts_enabled === true;
+      const enabled = !local && r.channel.posts_enabled === true;
       setPostsEnabled(enabled);
-      if (!enabled && tab === "posts") setTab("videos");
       setChannelSpeed(r.channel.playback_speed ?? "");
       setCaptionMode(r.channel.caption_mode ?? null);
       setCaptionLanguage(r.channel.caption_language ?? null);
@@ -353,7 +370,7 @@ export default function ChannelPage({ onPlay, shortsEnabled, channelOpenSync }: 
   // Opening a channel page can pull fresh uploads on its own. The server owns
   // the per-depth cooldown, so revisiting a channel stays cheap and silent.
   useEffect(() => {
-    if (!id || channelOpenSync === "off" || automaticSyncChannelRef.current === id) return;
+    if (!id || local || channelOpenSync === "off" || automaticSyncChannelRef.current === id) return;
     automaticSyncChannelRef.current = id;
     api.syncChannel(id, { mode: channelOpenSync, automatic: true })
       .then((result) => {
@@ -363,7 +380,7 @@ export default function ChannelPage({ onPlay, shortsEnabled, channelOpenSync }: 
         if (job) setStartedSync((current) => current ?? { id: job.id, automatic: true });
       })
       .catch(console.error);
-  }, [id, channelOpenSync]);
+  }, [id, local, channelOpenSync]);
 
   const openPlaylist = (playlistId: string) => navigate(`/playlist/${playlistId}`);
 
@@ -396,12 +413,30 @@ export default function ChannelPage({ onPlay, shortsEnabled, channelOpenSync }: 
     setChannelTags((prev) => prev.filter((t) => t.id !== tag.id));
   };
 
-  const handleSync = async () => {
+  const handleSync = async (mode: ChannelSyncMode = "recent") => {
+    if (local) {
+      if (!id || !localFolder || syncing || manualStatus !== "active") return;
+      setSyncing(true);
+      setSyncMsg(null);
+      try {
+        await api.scanLocalChannel(id);
+        reload();
+        loadAbout();
+        setSyncMsg(t("localChannelScanSuccess"));
+      } catch (error) {
+        setSyncMsg(t("localChannelScanError"));
+        console.error(error);
+      } finally {
+        setSyncing(false);
+        setTimeout(() => setSyncMsg(null), 4000);
+      }
+      return;
+    }
     if (!id || syncing || manualStatus !== "active") return;
     setSyncing(true);
     setSyncMsg(null);
     try {
-      const result = await api.syncChannel(id);
+      const result = await api.syncChannel(id, { mode });
       setStartedSync(result.job ? { id: result.job.id, automatic: false } : null);
       setSyncMsg(t("channelSyncStarted"));
     } catch (error) {
@@ -502,10 +537,17 @@ export default function ChannelPage({ onPlay, shortsEnabled, channelOpenSync }: 
         )}
       </div>
       <div className="channel-header">
-        {about?.avatar && <img className="channel-avatar" src={img(about.avatar)} alt="" />}
+        {about ? about.avatar && <img className="channel-avatar" src={img(about.avatar)} alt="" /> : <div className="channel-avatar skeleton" aria-hidden="true" />}
         <div className="channel-info">
-          <div className="channel-title-line"><h1 className="channel-title">{about?.title ?? "…"}</h1>{manualStatus !== "active" && <Badge variant="warning">{manualStatusLabel}</Badge>}</div>
+          <div className="channel-title-line"><h1 className="channel-title" aria-label={about ? undefined : t("loading")}>{about ? about.title : <span className="skeleton channel-skeleton-title" aria-hidden="true" />}</h1>{manualStatus !== "active" && <Badge variant="warning">{manualStatusLabel}</Badge>}</div>
+          {localFolder && <div className="channel-status-note">{t("localChannelServerFolder", { folder: localFolder })}</div>}
           {manualStatus !== "active" && <div className="channel-status-note">{t("channelStatusSyncDisabled")}</div>}
+          {!about && (
+            <div aria-hidden="true">
+              <div className="channel-stats"><span className="skeleton channel-skeleton-stats" /></div>
+              <div className="channel-skeleton-desc"><span className="skeleton channel-skeleton-line" /><span className="skeleton channel-skeleton-line channel-skeleton-line--short" /></div>
+            </div>
+          )}
           {about && (about.subscriberCount || about.stats.length > 0) && (
             <div className="channel-stats">
               {about.subscriberCount && <span>{about.subscriberCount} {t("subscribers")}</span>}
@@ -552,12 +594,15 @@ export default function ChannelPage({ onPlay, shortsEnabled, channelOpenSync }: 
           )}
         </div>
         <div className="channel-header-actions">
+          {local && localFolder && <Button onClick={() => void handleSync()} disabled={syncing || manualStatus !== "active"} leadingIcon={<RefreshCw className={syncing ? "channel-spin" : ""} />}>{syncMsg ?? t("localChannelScan")}</Button>}
+          {!local && (
           <SplitButton
             onClick={() => void handleSync()}
             disabled={syncing || manualStatus !== "active"}
             title={manualStatus !== "active" ? t("channelStatusSyncDisabled") : t("syncTitle")}
             menuLabel={t("moreActions")}
             menu={<>
+              <MenuItem icon={<RefreshCw />} onClick={() => void handleSync("full")}>{t("syncChannelFull")}</MenuItem>
               <MenuItem icon={<ListRestart />} onClick={handlePlaylistCatalogSync} title={t("syncPlaylistCatalogHint")}>{t("syncPlaylistCatalog")}</MenuItem>
               <MenuItem icon={<FileClock />} onClick={handleMetadataSync} title={t("syncMetadataHint")}>{t("syncMetadata")}</MenuItem>
               {postsEnabled && <MenuItem icon={<RefreshCw className={postsRefreshing ? "channel-spin" : ""} />} onClick={() => void handlePostsRefresh()} disabled={postsRefreshing}>{t("refreshChannelPosts")}</MenuItem>}
@@ -566,6 +611,7 @@ export default function ChannelPage({ onPlay, shortsEnabled, channelOpenSync }: 
             <RefreshCw size={15} className={channelSyncActive ? "channel-spin" : ""} />
             {channelSyncActive ? t("syncing") : syncMsg ?? t("syncChannel")}
           </SplitButton>
+          )}
           <Button
             variant={followed ? "danger" : "primary"}
             onClick={toggleFollow}
@@ -575,6 +621,7 @@ export default function ChannelPage({ onPlay, shortsEnabled, channelOpenSync }: 
             {followed ? <UserMinus size={15} /> : <UserPlus size={15} />}
             {followed ? t("unfollow") : t("follow")}
           </Button>
+          {!local && (
           <HeaderSettingsPopover
             open={technicalOpen}
             onOpenChange={setTechnicalOpen}
@@ -642,8 +689,9 @@ export default function ChannelPage({ onPlay, shortsEnabled, channelOpenSync }: 
                   onChange={(mode) => void changeNotificationMode(mode)}
                 />}
           </HeaderSettingsPopover>
-          {id && <ChannelRefreshScheduleDialog channelId={id} open={refreshScheduleOpen} onOpenChange={setRefreshScheduleOpen} />}
-          <ButtonAnchor href={markYouTubeUrl(`https://www.youtube.com/channel/${id}`)} target="_blank" rel="noreferrer" leadingIcon={<ExternalLink />}>YouTube</ButtonAnchor>
+          )}
+          {!local && id && <ChannelRefreshScheduleDialog channelId={id} open={refreshScheduleOpen} onOpenChange={setRefreshScheduleOpen} />}
+          {!local && <ButtonAnchor href={markYouTubeUrl(`https://www.youtube.com/channel/${id}`)} target="_blank" rel="noreferrer" leadingIcon={<ExternalLink />}>YouTube</ButtonAnchor>}
         </div>
       </div>
 
@@ -687,8 +735,8 @@ export default function ChannelPage({ onPlay, shortsEnabled, channelOpenSync }: 
           onChange={setTab}
           options={[
             { value: "videos", label: t("videos"), icon: <VideoIcon />, count: videoCount },
-            ...(shortsEnabled && shortCount > 0 ? [{ value: "shorts" as const, label: "Shorts", icon: <Zap />, count: shortCount }] : []),
-            { value: "playlists", label: t("playlists"), icon: <ListVideo />, count: playlists?.length },
+            ...(!local && shortsEnabled && shortCount > 0 ? [{ value: "shorts" as const, label: "Shorts", icon: <Zap />, count: shortCount }] : []),
+            ...(!local ? [{ value: "playlists" as const, label: t("playlists"), icon: <ListVideo />, count: playlists?.length }] : []),
             ...(postsEnabled ? [{ value: "posts" as const, label: t("channelPosts"), icon: <MessageSquareText /> }] : []),
             ...(processingCount > 0 ? [{ value: "processing" as const, label: t("processing"), icon: <FileClock />, count: processingCount }] : []),
           ]}
@@ -707,7 +755,7 @@ export default function ChannelPage({ onPlay, shortsEnabled, channelOpenSync }: 
       </div>
 
       {searchActive && (
-        searchLoading ? <VideoGridSkeleton /> : matchingPlaylists.length === 0 && searchVideos.length === 0 ?
+        searchLoading ? <ChannelSearchSkeleton /> : matchingPlaylists.length === 0 && searchVideos.length === 0 ?
           <EmptyState title={t("channelSearchEmpty")} /> :
           <div className="channel-content-search-results">
             {matchingPlaylists.length > 0 && <section>
@@ -726,11 +774,11 @@ export default function ChannelPage({ onPlay, shortsEnabled, channelOpenSync }: 
 
       {!searchActive && tab === "videos" &&
         (videosLoading ? (
-          <VideoGridSkeleton />
+          <VideoGridSkeleton showAvatar={false} />
         ) : regularVideos.length === 0 ? (
-          <EmptyState title={t("channelVideosEmpty")} description={manualStatus !== "active" ? t("channelStatusSyncDisabled") : t("channelVideosEmptyHint")} action={manualStatus === "active" && <Button variant="primary" onClick={() => void handleSync()} disabled={syncing}>
+          <EmptyState title={t("channelVideosEmpty")} description={local ? t("localChannelEmpty") : manualStatus !== "active" ? t("channelStatusSyncDisabled") : t("channelVideosEmptyHint")} action={manualStatus === "active" && (!local || localFolder) && <Button variant="primary" onClick={() => void handleSync()} disabled={syncing}>
               <RefreshCw size={15} className={channelSyncActive ? "channel-spin" : undefined} />
-              {channelSyncActive ? t("syncing") : t("syncChannelVideos")}
+              {channelSyncActive ? t("syncing") : local ? t("localChannelScan") : t("syncChannelVideos")}
             </Button>} />
         ) : (
           <div className="video-grid">
@@ -742,7 +790,7 @@ export default function ChannelPage({ onPlay, shortsEnabled, channelOpenSync }: 
 
       {shortsEnabled && !searchActive && tab === "shorts" && (
         videosLoading ? (
-          <VideoGridSkeleton />
+          <VideoGridSkeleton showAvatar={false} />
         ) : (
           <div className="video-grid">
             {shorts.map((v) => (
@@ -754,7 +802,7 @@ export default function ChannelPage({ onPlay, shortsEnabled, channelOpenSync }: 
 
       {!searchActive && tab === "processing" && (
         processingLoading ? (
-          <VideoGridSkeleton />
+          <VideoGridSkeleton showAvatar={false} />
         ) : processingVideos.length === 0 ? (
           <EmptyState title={t("processingEmpty")} description={t("processingEmptyHint")} />
         ) : (
@@ -768,7 +816,7 @@ export default function ChannelPage({ onPlay, shortsEnabled, channelOpenSync }: 
 
       {!searchActive && tab === "playlists" &&
         (playlists === null ? (
-          <VideoGridSkeleton />
+          <VideoGridSkeleton showAvatar={false} showMeta={false} />
         ) : playlists.length === 0 ? (
           <EmptyState title={t("publicPlaylistsEmpty")} />
         ) : (
@@ -802,7 +850,7 @@ export default function ChannelPage({ onPlay, shortsEnabled, channelOpenSync }: 
 
       {!searchActive && (tab === "videos" || tab === "shorts" || tab === "processing") && (tab === "processing" ? !processingLoading : !videosLoading) && (
         <>
-          {(tab === "processing" ? processingLoadingMore : loadingMore) && <VideoGridSkeleton count={4} />}
+          {(tab === "processing" ? processingLoadingMore : loadingMore) && <VideoGridSkeleton count={4} showAvatar={false} />}
           {(tab === "processing" ? processingHasMore : hasMore) && <div ref={loadMoreRef} style={{ height: 1 }} />}
         </>
       )}

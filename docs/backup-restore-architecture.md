@@ -93,6 +93,25 @@ download whose current database path still exists; this does not re-download
 the media. Legacy media without a sidecar may be reconnected only through one
 unambiguous known YouTube video ID in its path. Unidentified files are never
 treated as disposable application data.
+Folder-backed local channels are machine-bound instance data. `local_channels`
+stores an administrator-selected, canonical absolute server path and scan time;
+`local_videos` stores stable local video identifiers, direct-child filenames,
+file size and mtime. The referenced MP4/M4V/WebM files remain in the operator's
+folder, not in `data/`; even an exact-instance database backup requires a
+separate copy/mount of that folder at the same path. Scanning skips symlinks and
+subdirectories; serving a file rechecks the canonical parent and rejects paths
+outside it. Local channel/video identifiers use `local:` and are not YouTube
+identifiers. Local subscriptions, tag associations, playlists, video state,
+history and bookmarks that refer to those IDs are machine-bound personal data:
+portable sections omit those relationships and their minimal video seeds.
+Restore never invents an empty YouTube channel in place of a local folder;
+selective replace retains existing local subscriptions, video state, history,
+bookmarks, tag relationships and playlist memberships on the target instance.
+The existing portable schema versions stay unchanged because no local-channel
+payload is exported. Other YouTube content in the same selected categories
+retains its normal portable behavior. Scan results and missing-file flags are
+rebuildable catalog state, while the folder path and media themselves cannot be
+reconstructed from a portable archive.
 
 ## Archive format
 
@@ -250,6 +269,25 @@ control groups may carry the separate `public_sharing` capability as portable
 configuration; because the normal profile-role defaults omit it, an older
 archive with no such capability restores with public sharing denied.
 
+The Invidious-compatible API (`app/src/compat/invidious`) keeps two secret,
+machine-bound tables, neither of which is exposed through settings, diagnostics
+or any portable backup section. `invidious_compat_policy` holds the default-off
+administrator switch (overridden by `YTZERO_INVIDIOUS_COMPAT`, which is itself
+never exported) and the random key that signs media and caption links;
+`invidious_client_tokens` holds one row per client token with a profile id, a
+label, timestamps and the SHA-256 digest of the token. The token itself is
+returned once in the creation response and is never stored, logged or
+retrievable again; revoking deletes the row. Signed links expire on their own
+within three hours. An exact stopped-instance (or PostgreSQL) backup preserves
+both tables; a portable restore never recreates tokens, so apps must be given
+new ones. `invidiousBackup.test.ts` asserts that a full portable archive
+contains no token, digest, signing key or label.
+
+`client_tokens` holds the fork's earlier client tokens (keyed hashes made with the
+instance-local `invidious_compat_secret` setting). It is instance-local security
+state with the same rule: never in a portable backup, kept by an exact stopped-
+instance backup.
+
 ### Portable configuration and organization
 
 - `settings`: only registered, non-secret global settings. Exclude Child Lock
@@ -284,6 +322,11 @@ archive with no such capability restores with public sharing denied.
   Invalid restored values normalize to `profile`. This setting is recorded by
   `profile.settings` schema v8; schemas 1–7 remain readable and retain the
   default when the key is absent.
+  Player and caption language preferences are portable per-profile presentation
+  configuration. The default `profile` sentinel follows the interface language
+  dynamically; explicitly selected language codes remain pinned. Resolve the
+  sentinel before constructing YouTube embed/extension settings or download
+  subtitle preferences. Older backups retaining explicit `en` stay pinned.
   The custom playback-speed option list is bounded portable per-profile
   presentation configuration. It stores at most 16 unique values from 0.1 to
   4 with up to two decimal places; built-in speeds are omitted from the stored
@@ -300,21 +343,120 @@ archive with no such capability restores with public sharing denied.
   payloads remain transient; the persisted Community Post catalog and its
   synchronization state are rebuildable cache data. Neither is exported.
   `keep_watched_in_feed` is portable per-profile feed presentation
-  configuration. It defaults to disabled and only changes whether completed
-  inbox videos remain in the main chronological feed; watched state and archive
-  state stay independent. It is recorded by `profile.settings` schema v11.
+  configuration. It defaults to disabled. When enabled, completed inbox videos
+  remain in the chronological feed and partially watched inbox videos keep their
+  chronological position instead of moving to the Continue watching shelf;
+  feed continuation likewise includes those partials but still skips completed
+  videos. Watched state and archive state stay independent. It is recorded by
+  `profile.settings` schema v11.
   Schemas 1–10 remain readable: merge retains the target value when the key is
   absent, while replace uses the disabled application default.
+  `watch_autoplay_on_load` is portable per-profile playback configuration in
+  `profile.settings` schema v13. It defaults to on, matching the watch page's
+  behaviour before the preference existed; the web player attempts playback on
+  opening a video, subject to browser policy. Schemas 1–12 remain readable:
+  replace uses the enabled default when the key is absent, and merge retains
+  the target's existing value.
+  `feed_day_dividers` is portable per-profile feed presentation configuration
+  in `profile.settings` schema v14. It defaults to on in this fork (upstream: off); when enabled the main
+  feed is split under day labels for the past week and one Earlier group.
+  Restore normalizes any value other than `1` to off. Schemas 1–13 remain
+  readable: replace uses the application default when the key is absent, and merge
+  retains the target's existing value.
+  `scheduled_progress_placement` is portable per-profile feed presentation
+  configuration in `profile.settings` schema v15: where a scheduled video that
+  was started but not finished is listed on the main feed — `scheduled` (the
+  Scheduled shelf only, the default and historical behaviour), `continue`
+  (Continue watching only) or `both`. Restore normalizes an unknown value to
+  `scheduled`. Schemas 1–14 remain readable: replace uses the `scheduled`
+  default when the key is absent, and merge retains the target's existing value.
+  `watch_comments_limit` is portable per-profile playback configuration in
+  `profile.settings` schema v16: how many comments, replies included, the first
+  load on a watch page fetches (50, 100, 200, 500 or 1000; default 100). "Load
+  more" refetches with a larger limit for that page only and stores nothing.
+  Restore normalizes an invalid value to 100. Schemas 1–15 remain readable:
+  replace uses the default when the key is absent, and merge retains the
+  target's existing value.
+  `ui_font` is portable per-profile presentation configuration in
+  `profile.settings` schema v17: the interface font family name chosen under
+  Display → Appearance (empty = the built-in stack). It is a bare family name,
+  never a CSS fragment; restore trims it and falls back to the default for a
+  value that is not a plain name (letters, digits, spaces and `-_.'&+`, up to
+  100 characters). The font list and detected installed fonts are computed by
+  the browser and never exported. The browser also keeps a copy of the last
+  applied font in `localStorage` (`uiFont`) only to paint it before settings
+  load; that copy is a rebuildable cache, never exported or restored. Schemas
+  1–16 remain readable: replace uses the default when the key is absent, and
+  merge retains the target's value.
+  `surface_material` is portable per-profile presentation configuration in
+  `profile.settings` schema v21: how cards and panels are drawn, chosen under
+  Display → Appearance. Values: `default` (the flat look; the default), and the
+  materials `crystal`, `frost`, `dew`, `silk`, `smoke`, `ember`, `nacre`,
+  `onyx` and `brushed`. Restore normalizes any other value to `default`. The
+  browser keeps a copy of the last applied material in `localStorage`
+  (`surfaceMaterial`) only to paint it before settings load; that copy is a
+  rebuildable cache, never exported or restored. Schemas 1–20 remain readable:
+  replace uses `default` when the key is absent, and merge retains the target's
+  value.
+  `surface_tint` and `surface_tint_strength` are portable per-profile
+  presentation configuration in `profile.settings` schema v22: an optional light
+  colour wash over cards and panels (never the page), independent of the
+  material. `surface_tint` is empty (off, the default) or a six-digit hex colour,
+  stored lowercase; `surface_tint_strength` is an integer percentage from 2 to 40
+  (default 12). Restore lowercases a valid colour and turns anything else off,
+  clamps an out-of-range integer into 2–40 and restores an unreadable strength as
+  12. The browser keeps a copy of the applied tint in `localStorage`
+  (`surfaceTint`) only to paint it before settings load; that copy is a
+  rebuildable cache, never exported or restored. Schemas 1–21 remain readable:
+  replace uses `""` and 12 when the keys are absent, and merge retains the
+  target's values.
+  `seasonal_theme` is portable per-profile presentation configuration in
+  `profile.settings` schema v20: the seasonal decoration chosen under
+  Display → Appearance. Values: `auto` (the default; the theme whose date window
+  contains today in the instance time zone), `off`, or a fixed theme shown on
+  any day — events `christmas`, `newyear`, `valentines`, `halloween`, `easter`,
+  `stpatricks`, `aprilfools`, `earthday`, `starwars`, `pride`, `childrensday`,
+  `party`, and atmospheres `winter`, `spring`, `summer`, `autumn`, `rain`,
+  `space`, `ocean`, `retro`. Automatic windows: Christmas 24–30 Dec, New Year
+  31 Dec–1 Jan, Valentine's 13–14 Feb, St. Patrick's 17 Mar, April Fools' 1 Apr,
+  Earth Day 22 Apr, Star Wars Day 4 May, Children's Day 1 Jun, Halloween 25–31
+  Oct, and Easter Saturday–Monday (computed per year). Fixed windows never
+  overlap; when Easter coincides with one of them the fixed date wins. Restore
+  normalizes any other value to `auto`.
+  Four companion keys are portable with it. `seasonal_particles` is where the
+  particles are drawn: `screen` (over the page), `background` (default, behind
+  page content), `topbar` (confined to the top bar) or `off`; any other value
+  restores as `background`. `seasonal_logo` (`1` default, `0`) restyles the logo
+  mark and adds the small accessory during a theme; any other value restores as
+  `1`. `seasonal_theme_hidden` is a JSON array of theme ids the profile never
+  wants automatically (they never activate in `auto` and are left out of the
+  theme picker unless selected); restore drops unknown ids, collapses
+  duplicates and stores the canonical order.
+  `seasonal_theme_schedule` customises when each theme is active in `auto`: a
+  JSON object (default `{}` = the built-in windows above) mapping a theme id to
+  `{"from":"MM-DD","to":"MM-DD"}` (inclusive, may wrap the year end, real
+  calendar days only; `02-29` is valid and reads as `02-28` in a non-leap
+  year), or `null` for never automatic. Easter takes `{"before":n,"after":m}`
+  (0–14 days around Easter Sunday) instead. A theme absent from the object uses
+  its built-in window; atmospheres have none but can be given one. Automatic
+  resolution is layered: the first non-hidden event whose window contains today
+  wins (priority order: Christmas, New Year, Valentine's, St. Patrick's, April
+  Fools', Earth Day, Star Wars Day, Children's Day, Halloween, Pride, Party,
+  Easter), otherwise the first non-hidden atmosphere (Winter, Spring, Summer,
+  Autumn, Rain, Space, Ocean, Retro) whose window contains today, otherwise no
+  theme. Restore drops entries with an unknown theme or an invalid window, keeps
+  valid ones in canonical order and treats anything unreadable as `{}`. Schemas
+  1–19 remain readable: replace uses each default (`background`, `1`, `[]`,
+  `{}`) when a key is absent, and merge retains the target's values.
   `main_show_saved_for_later` is portable per-profile feed presentation
   configuration. It defaults to enabled and only decides whether Main shows
   the "Saved for later" row; the playlist, its videos and saving stay the
-  same. It is recorded by `profile.settings` schema v13. Schemas 1–12 remain
-  readable: merge retains the target value when the key is absent, while
-  replace uses the enabled application default.
+  same. An archive without the key, from any schema,
+  leaves the target value on merge and the enabled default on replace.
   `channel_open_sync` is portable per-profile configuration for what opening a
   channel page does on its own: `off` (the historical passive behaviour),
   `recent` (a quick pass over the channel's latest uploads), or `full` (the same
-  deep history scan as the manual sync button). Restore normalizes an unknown
+  deep history scan as the full-sync action in the channel's dropdown). Restore normalizes an unknown
   value to `off`. It is recorded by `profile.settings` schema v12; schemas 1–11
   remain readable: merge retains the target value when the key is absent, while
   replace uses the `off` application default. The sync cooldowns that keep an
@@ -512,7 +654,9 @@ archive with no such capability restores with public sharing denied.
   download threshold override.
 - `download_rules`: portable per-profile automation configuration. Rules use
   stable UUIDs and stable YouTube channel/playlist identifiers. Required and
-  excluded keywords are configuration; rule previews and queue decisions are
+  excluded keywords and the optional minimum/maximum duration bounds
+  (`max_duration_seconds`, 0 = no limit; absent in older backups, restored as
+  no limit) are configuration; rule previews and queue decisions are
   transient. Merge restore updates matching UUIDs idempotently within the
   mapped profile.
 - profile avatars after MIME, size, and image validation. Uploaded and restored
@@ -552,15 +696,27 @@ archive with no such capability restores with public sharing denied.
 - `watch_time_log`, `scheduling_event_log`, `watch_tag_time_log`, and
   `sponsorblock_skip_log` if Insights/Pulse history is selected.
 - minimal channel/video metadata for objects referenced by the selected state.
-  This is a rehydration seed, not the entire cached feed/library.
+  This is a rehydration seed, not the entire cached feed/library. The referenced
+  video record includes both its displayed title and the uploader's title
+  (`library.referenced-videos` schema v2); older v1 records without the latter
+  remain importable with unknown provenance until the next metadata refresh.
 
 ### Rebuildable or transient — never portable by default
 
 - full `videos`, `video_creators`, fetched channel metadata, chapters, channel
   playlist cache, and `channel_playlist_videos`, except minimal referenced
-  records described above. YouTube availability tombstones and their last-check
-  timestamps are rebuildable catalog state and are not exported; a restored
-  referenced-video seed is checked again by normal channel synchronization
+  records described above. `videos.uploader_title` is rebuildable YouTube
+  catalog provenance: RSS, oEmbed and player metadata identify the uploader's
+  title while translated channel/watch headings determine the display title.
+  It is only portable as part of a referenced-video seed. YouTube availability
+  tombstones and their last-check timestamps are rebuildable catalog state and
+  are not exported; a restored referenced-video seed is checked again by
+  normal channel synchronization.
+  `videos.embeddable` is nullable rebuildable player-response metadata: unknown
+  rows retain NULL, while an explicit YouTube embed refusal selects the direct
+  stream before any iframe mounts. This server-specific availability fact is
+  not exported in minimal referenced-video records and is fetched again when
+  metadata refreshes after restore.
 - Shorts classification retry metadata on `videos` (`short_check_attempts`,
   `short_check_attempted_at`, and `short_check_next_attempt_at`) is likewise
   rebuildable local scheduler state. It is never exported, including in minimal
@@ -651,6 +807,31 @@ archive with no such capability restores with public sharing denied.
   remains local to that browser and origin, is not written to profile settings,
   and is never included in a portable or exact server-side backup.
 
+- The remote-control navigation switch (`ytzero.remoteNavigation` in browser
+  `localStorage`: `1` = on, absent = off, the default) is a machine-bound input
+  preference: it describes the keyboard or remote in front of this browser, not
+  the user. It is never written to profile settings or sent to the server, and
+  is excluded from portable and exact server-side backups; restoring a backup
+  leaves it unchanged. While it is off no navigation key handler is installed.
+
+- The direct player's gear menu keeps three machine-bound player preferences in
+  browser `localStorage`: `ytzero.player.preferAv1` (prefer AV1 over H.264 where
+  a resolution has both; `1` = on, `0` or absent = off), `ytzero.player.stableVolume`
+  and `ytzero.player.voiceBoost` (Web Audio sound processing; `1` = on, `0` or absent =
+  off). They describe this browser's decoders and speakers, not the user, are
+  never written to profile settings or sent to the server, and are excluded from
+  portable and exact server-side backups; restoring a backup leaves them
+  unchanged. The chosen quality and audio track and the sleep timer are
+  transient per-page state and are never stored. A mute that the browser forced
+  to allow autoplay is not stored either: only the viewer's own mute is kept in
+  `localPlayerMuted`.
+
+- Whether the live chat beside a stream is folded away (`ytzero.watch.liveChatCollapsed`
+  in browser `localStorage`: `1` = folded, `0` or absent = shown) is a machine-bound
+  layout preference for this screen. It is never written to profile settings or
+  sent to the server, and is excluded from portable and exact server-side backups;
+  restoring a backup leaves it unchanged.
+
 - passwords and PIN hashes
 - environment-owned authentication overrides and the `YTZERO_AUTH_PASSWORD`
   secret; they are machine-bound runtime configuration and are never persisted,
@@ -701,8 +882,22 @@ but an administrator must reconnect it and every profile must re-enter its own
 targets before anything is forwarded.
 
 The Discovery adapter exports validated settings, `blocked_terms`, and optional
-feedback; it does not export generated recommendations or `last_terms`. The
-TubeArchivist adapter exports only its harmless refresh interval and two-way
+feedback; it does not export generated recommendations or `last_terms`.
+
+The opt-in YouTube search-suggestions plugin exports its validated per-profile
+language and display limit as portable configuration through its profile
+adapter. Fetched completions are a bounded, short-lived in-memory cache and
+are never included in backups. Enabling the plugin sends typed queries to
+YouTube; the core local-channel type-ahead never makes an external request.
+
+The opt-in live-chat plugin has no settings of its own: its enabled flag is the
+only portable state and travels with `instance.plugins`. Chat messages and the
+cached InnerTube credentials the server uses to read them are transient
+in-memory data; they are never stored or exported. Enabling the plugin makes the
+server request the chat of streams a profile watches from YouTube. Child
+profiles never receive chat.
+
+The TubeArchivist adapter exports only its harmless refresh interval and two-way
 watched-sync policy. Its server URL is machine-bound, its API token is a secret,
 and its catalog rows (including imported watched state), comments/metadata,
 media locators, sync generation/errors and directional watched outbox are

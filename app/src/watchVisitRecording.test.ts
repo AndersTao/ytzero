@@ -31,9 +31,13 @@ if (process.env[ISOLATION_FLAG] !== "1") {
       // used to answer a bare ok, so nothing downstream could tell a recorded
       // visit from a dropped one — and the page, believing it done, never asked
       // again once the import had created the row.
+      // The route now imports such a video on demand. Where that import fails
+      // (no network here) the visit must be refused rather than reported as
+      // recorded: either answer is honest, an ok that wrote nothing is not.
       const res = await request("/videos/notimported/watch", { method: "POST", body: "{}" });
-      expect(res.status).toBe(200);
-      expect((await res.json() as { recorded: boolean }).recorded).toBe(false);
+      expect([200, 502]).toContain(res.status);
+      // A 200 is only honest if it says nothing was recorded, so the page asks again.
+      if (res.status === 200) expect((await res.json() as { recorded: boolean }).recorded).toBe(false);
       const rows = db.prepare("SELECT COUNT(*) AS n FROM history WHERE video_id = 'notimported'").get() as { n: number };
       expect(rows.n).toBe(0);
     });

@@ -70,3 +70,22 @@
   font-size: 12px;
   flex-shrink: 0;
 }
+
+/* Phones: the field is collapsed behind an icon and, once opened, takes the
+   whole top bar (back button + field + submit) while the other icons step aside. */
+.search-mobile-toggle,
+.search-wrap .search-mobile-close { display: none; flex-shrink: 0; }
+.search-wrap input::-webkit-search-decoration,
+.search-wrap input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+
+@media (max-width: 640px) {
+  .search-anchor:not(.is-mobile-open) { display: none; }
+  .search-mobile-toggle { display: inline-flex; margin-left: auto; }
+  .topbar:has(.search-anchor.is-mobile-open) > :not(.search-anchor, .topbar-refresh-progress) { display: none !important; }
+  .search-anchor.is-mobile-open { flex: 1 1 auto; margin: 0; }
+  .search-anchor.is-mobile-open .search-wrap { height: 40px; gap: 4px; }
+  .search-anchor.is-mobile-open .search-mobile-close { display: inline-flex; align-self: center; }
+  /* 16px keeps iOS Safari from zooming the page when the field takes focus. */
+  .search-anchor.is-mobile-open .search-wrap input { font-size: 16px; padding-inline: 16px; }
+  .search-anchor.is-mobile-open .search-btn { width: 52px; }
+}

@@ -67,6 +67,7 @@ describe("metadata cookie fallback", () => {
       live_status: "was_live",
     }))).toEqual({
       videoId: "actual-id",
+      uploaderTitle: "Title",
       title: "Title",
       channelId: "UC123",
       channelTitle: "Channel",
@@ -78,9 +79,9 @@ describe("metadata cookie fallback", () => {
       liveStatus: "was_live",
       // yt-dlp says nothing about the embed, and this fork's VideoInfo carries
       // the question; unknown is not the same answer as refused.
-      playableInEmbed: null,
       membersOnly: false,
       scheduledStart: null,
+      embeddable: null,
     });
   });
 

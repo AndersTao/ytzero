@@ -5,7 +5,7 @@
   <p>
     <a href="https://github.com/Pelski/ytzero/releases"><img src="https://img.shields.io/github/v/release/Pelski/ytzero?sort=date" alt="Latest release"></a>
     <a href="https://github.com/Pelski/ytzero/pkgs/container/ytzero"><img src="https://img.shields.io/badge/docker-ghcr.io%2Fpelski%2Fytzero-2496ED?logo=docker&amp;logoColor=white" alt="Docker image"></a>
-    <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="AGPL-3.0-only"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL%20v3-blue" alt="AGPL v3"></a>
     <a href="https://github.com/Pelski/ytzero/wiki"><img src="https://img.shields.io/badge/docs-wiki-555" alt="Documentation wiki"></a>
     <a href="https://github.com/Pelski/ytzero/stargazers"><img src="https://img.shields.io/github/stars/Pelski/ytzero?style=flat" alt="GitHub stars"></a>
   </p>
@@ -15,39 +15,9 @@
 </div>
 
 > [!IMPORTANT]
-> After a lot of thought, I’ve decided to step away from maintaining YT Zero.
+> This project is no longer actively developed. More information: [#240](https://github.com/Pelski/ytzero/issues/240).
 >
-> The main reason is uncertainty around the legal side of how some of the underlying software and integrations are being used. I don’t want to continue developing and publicly distributing the project while I’m not fully comfortable with that uncertainty.
->
-> The current release will therefore be the second-to-last public release maintained by me. I plan to make 2026.09.10 the final one. For that release, I’ll try to address as many existing issues and fixes as reasonably possible, so the project is left in a solid and usable state rather than abandoned mid-way through ongoing work. I’ll also try to bring the tvOS app to a usable state, so that whoever takes over the project has a working foundation to continue from instead of having to start that part from scratch.
->
-> That said, I don’t want YT Zero to disappear. If someone from the community would like to take responsibility for the project and continue its development, you have my full blessing to do so. I'm glad that the project will live on under a new maintainer.
->
-> There is also a chance that I may revisit the idea in the future using only clearly supported and official paths, such as RSS and the official YouTube API. At the moment, however, I have no plans to do so. That would also mean changing some of the original assumptions behind YT Zero, and it would no longer be quite the same project I originally wanted to build.
->
-> If that ever changes or you want to know what else I'll be releasing in the future, you can follow me here on [GitHub/pelski](https://github.com/Pelski) or [X.com/@m_pelski](https://x.com/m_pelski).
->
-> Thank you to everyone who contributed code, testing, translations, research, bug reports, ideas, discussions, and feedback. The project became much better than anything I could have built alone. Thank you and I am incredibly grateful to each and every one of you ❤️ 
->
-> Special thanks to:
->
-> - @Taruvi
-> - @baldemar-wuda
-> - @xtrandom
-> - @famousbart
-> - @DennaGherlyn
-> - @techtareffic-cloud
-> - @shinji257
-> - @Zan1456
-> - @cerede2000
-> - @Green-Kite
-> - An anonymous person I corresponded with over email, with whom I had many interesting conversations not only about the project
->
-> Your work, testing, ideas and time genuinely shaped YT Zero. And thank you to everyone who used it, opened an issue, submitted a contribution, recommended it to someone else, or simply followed the project.
->
-> It has been a genuinely interesting project to build, and I’m glad it found a community around it.
->
-> Take care of it, and thanks for watching.
+> Occasional releases with fixes may still appear, as I use YT Zero myself.
 
 > **Fix embedded player and get more!** 
 > 
@@ -113,7 +83,7 @@ YT Zero removes that layer. It keeps subscriptions, watch progress, playlists, t
 - **Tags & rules** — tag videos and channels, inherit channel tags to videos, and automate sorting with rules.
 - **User playlists** — local playlists with icons, manual additions, and rules.
 - **Profiles** — multiple isolated profiles on one install, each with its own state.
-- **Pulse** — an optional, default-hidden sidebar view with combined and per-profile viewing patterns, favorite channels and tags, activity hours, content mix, and time saved by SponsorBlock.
+- **Pulse** — an optional, default-hidden sidebar view with combined and per-profile viewing time, finished videos, video-length habits, favorite channels and tags, activity hours, how much of your subscriptions you actually watch (and which followed channels you no longer do), scheduled-video follow-through, new channels, and time saved by SponsorBlock.
 - **Authentication** — none, shared login, per-profile login, OIDC, or proxy headers, with password and passkey support. Per-profile logins derive from profile names; an administrator can generate or reset a one-time temporary password for one profile at a time, and each profile can replace it after signing in.
 - **Public sharing** — optional, default-off bearer links for individual videos, personal playlists, and followed YouTube playlists, with per-link local-media access and a separate read-only `/share/*` surface. Public links bypass normal sign-in; read the [security and proxy guide](docs/public-sharing.md) before enabling or exposing them.
 - **Child lock** — PIN-protect household settings while leaving each profile's own tags and playlists editable.
@@ -366,7 +336,7 @@ research, ideas, and code. Special thanks to:
 
 | Contributor | Contributions |
 | --- | --- |
-| <a href="https://github.com/Green-Kite"><img src="https://github.com/Green-Kite.png?size=40" height="20" alt="@Green-Kite avatar"> <strong>@Green-Kite</strong></a> | German language support and wiki updates. |
+| <a href="https://github.com/KindOfNerdy"><img src="https://github.com/KindOfNerdy.png?size=40" height="20" alt="@KindOfNerdy avatar"> <strong>@KindOfNerdy</strong></a> | German language support and wiki updates. |
 | <a href="https://github.com/Zan1456"><img src="https://github.com/Zan1456.png?size=40" height="20" alt="@Zan1456 avatar"> <strong>@Zan1456</strong></a> | Hungarian language support. |
 | <a href="https://github.com/cerede2000"><img src="https://github.com/cerede2000.png?size=40" height="20" alt="@cerede2000 avatar"> <strong>@cerede2000</strong></a> | French translation and major contributions to audio mode through implementation, research, detailed issue reports, and continued testing. |
 | <a href="https://github.com/baldemar-wuda"><img src="https://github.com/baldemar-wuda.png?size=40" height="20" alt="@baldemar-wuda avatar"> <strong>@baldemar-wuda</strong></a> | Extensive testing, thoughtful suggestions, and bug reports. |

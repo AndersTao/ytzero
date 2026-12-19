@@ -11,6 +11,7 @@ describe("RSS video upsert", () => {
         channel_id TEXT,
         title TEXT,
         title_original TEXT,
+        uploader_title TEXT,
         description TEXT,
         thumbnail TEXT,
         published_at TEXT,
@@ -22,7 +23,6 @@ describe("RSS video upsert", () => {
         is_private INTEGER NOT NULL DEFAULT 0,
         is_unavailable INTEGER NOT NULL DEFAULT 0,
         availability_checked_at TEXT,
-        embeddable INTEGER,
         is_short INTEGER
       );
       INSERT INTO videos (video_id, channel_id, title, members_only, is_unavailable)
@@ -43,6 +43,15 @@ describe("RSS video upsert", () => {
 
     expect(db.query("SELECT title, members_only, is_unavailable, availability_checked_at IS NOT NULL AS checked FROM videos WHERE video_id = 'unlock-me'").get())
       .toEqual({ title: "Public release", members_only: 0, is_unavailable: 0, checked: 1 });
+
+    db.query("UPDATE videos SET title = 'Titre traduit' WHERE video_id = 'unlock-me'").run();
+    const upsert = db.query(RSS_VIDEO_UPSERT_SQL);
+    upsert.run("unlock-me", "channel", "Public release", "Public release", "", "", null, null, null);
+    expect(db.query("SELECT title, uploader_title FROM videos WHERE video_id = 'unlock-me'").get())
+      .toEqual({ title: "Titre traduit", uploader_title: "Public release" });
+    upsert.run("unlock-me", "channel", "Renamed by uploader", "Renamed by uploader", "", "", null, null, null);
+    expect(db.query("SELECT title, uploader_title FROM videos WHERE video_id = 'unlock-me'").get())
+      .toEqual({ title: "Renamed by uploader", uploader_title: "Renamed by uploader" });
   });
 });
 
@@ -51,7 +60,7 @@ describe("a video a lookup found for members only", () => {
     const db = new Database(":memory:");
     db.exec(`
       CREATE TABLE videos (
-        video_id TEXT PRIMARY KEY, channel_id TEXT, title TEXT, title_original TEXT, description TEXT,
+        video_id TEXT PRIMARY KEY, channel_id TEXT, title TEXT, title_original TEXT, uploader_title TEXT, description TEXT,
         thumbnail TEXT, published_at TEXT, published_at_approximate INTEGER NOT NULL DEFAULT 0,
         views INTEGER, likes INTEGER, duration TEXT,
         members_only INTEGER NOT NULL DEFAULT 0, members_only_seen_at TEXT, public_at TEXT,
@@ -105,6 +114,7 @@ describe("direct video info upsert", () => {
       CREATE TABLE videos (
         video_id TEXT PRIMARY KEY,
         channel_id TEXT,
+        uploader_title TEXT,
         title TEXT,
         title_original TEXT,
         description TEXT,
@@ -116,10 +126,10 @@ describe("direct video info upsert", () => {
         views INTEGER,
         duration TEXT,
         external INTEGER NOT NULL DEFAULT 0,
+        embeddable INTEGER,
         is_private INTEGER NOT NULL DEFAULT 0,
         is_unavailable INTEGER NOT NULL DEFAULT 0,
         availability_checked_at TEXT,
-        embeddable INTEGER,
         is_short INTEGER,
         public_at TEXT
       );
@@ -140,12 +150,12 @@ describe("direct video info upsert", () => {
       "live",
       123,
       null,
+      0,
       null,
-      null
     );
 
     expect(db.query(`
-      SELECT title, live_status, status, duration, external,
+      SELECT title, live_status, status, duration, external, embeddable,
              published_at_approximate, availability_checked_at IS NOT NULL AS checked
       FROM videos WHERE video_id = 'live-radio'
     `).get()).toEqual({
@@ -154,9 +164,18 @@ describe("direct video info upsert", () => {
       status: "queued",
       duration: null,
       external: 0,
+      embeddable: 0,
       published_at_approximate: 0,
       checked: 1,
     });
+
+    const persist = db.query(DIRECT_VIDEO_INFO_UPSERT_SQL);
+    persist.run("live-radio", "channel", "Radio en direct", "Live radio", "", "", null, "none", null, null, null, null);
+    expect(db.query("SELECT title, uploader_title FROM videos WHERE video_id = 'live-radio'").get())
+      .toEqual({ title: "Radio en direct", uploader_title: "Live radio" });
+    persist.run("live-radio", "channel", "Live radio", "Live radio", "", "", null, "none", null, null, null, null);
+    expect(db.query("SELECT title, uploader_title FROM videos WHERE video_id = 'live-radio'").get())
+      .toEqual({ title: "Radio en direct", uploader_title: "Live radio" });
   });
 
   test("records a live status when inserting a directly opened video", () => {
@@ -164,6 +183,7 @@ describe("direct video info upsert", () => {
     db.exec(`
       CREATE TABLE videos (
         video_id TEXT PRIMARY KEY,
+        uploader_title TEXT,
         channel_id TEXT,
         title TEXT,
         title_original TEXT,
@@ -176,26 +196,35 @@ describe("direct video info upsert", () => {
         views INTEGER,
         duration TEXT,
         external INTEGER NOT NULL DEFAULT 0,
+        embeddable INTEGER,
         is_private INTEGER NOT NULL DEFAULT 0,
         is_unavailable INTEGER NOT NULL DEFAULT 0,
         availability_checked_at TEXT,
-        embeddable INTEGER,
         is_short INTEGER,
         public_at TEXT
       );
     `);
 
     db.query(DIRECT_VIDEO_INFO_UPSERT_SQL).run(
-      "live-radio", "channel", "Live radio", "Live radio", "", "live.jpg", null, "live", 123, null,
-      null, null
+      "live-radio", "channel", "Live radio", "Live radio", "", "live.jpg", null, "live", 123, null, null, null,
     );
 
     expect(db.query("SELECT live_status, external FROM videos WHERE video_id = 'live-radio'").get())
       .toEqual({ live_status: "live", external: 1 });
+
+    db.query(DIRECT_VIDEO_INFO_UPSERT_SQL).run(
+      "live-radio", "channel", "Live radio", "Live radio", "", "live.jpg", null, "live", 123, null, 1, null,
+    );
+    db.query(DIRECT_VIDEO_INFO_UPSERT_SQL).run(
+      "live-radio", "channel", "Live radio", "Live radio", "", "live.jpg", null, "live", 123, null, null, null,
+    );
+    expect(db.query("SELECT embeddable FROM videos WHERE video_id = 'live-radio'").get())
+      .toEqual({ embeddable: 1 });
   });
 });
 
 describe("a title this instance is showing in its own language", () => {
+  // Rows stored under the older name, title_original, are still compared against.
   const library = () => {
     const db = new Database(":memory:");
     db.exec(`
@@ -204,6 +233,7 @@ describe("a title this instance is showing in its own language", () => {
         channel_id TEXT,
         title TEXT,
         title_original TEXT,
+        uploader_title TEXT,
         description TEXT,
         thumbnail TEXT,
         published_at TEXT,
@@ -262,7 +292,7 @@ describe("a channel sync, which sees both titles at once", () => {
         video_id TEXT PRIMARY KEY,
         channel_id TEXT,
         title TEXT,
-        title_original TEXT,
+        uploader_title TEXT,
         description TEXT,
         thumbnail TEXT,
         published_at TEXT,
@@ -285,7 +315,7 @@ describe("a channel sync, which sees both titles at once", () => {
       "shiitake", "channel", shown, uploader, "", "", "", 1, 0, null, null, null,
     );
   const row = (db: Database) =>
-    db.query("SELECT title, title_original FROM videos WHERE video_id = 'shiitake'").get();
+    db.query("SELECT title, uploader_title FROM videos WHERE video_id = 'shiitake'").get();
 
   /*
    * The page is read in the library's language and answers in it — this is the
@@ -295,13 +325,13 @@ describe("a channel sync, which sees both titles at once", () => {
   test("shows the page's title and remembers the feed's", () => {
     const db = library();
     sync(db, "Culture de champignons shiitakés", "椎茸の生産から");
-    expect(row(db)).toEqual({ title: "Culture de champignons shiitakés", title_original: "椎茸の生産から" });
+    expect(row(db)).toEqual({ title: "Culture de champignons shiitakés", uploader_title: "椎茸の生産から" });
   });
 
   test("keeps what the uploader wrote when this pass was not told it", () => {
-    const db = library("INSERT INTO videos (video_id, channel_id, title, title_original) VALUES ('shiitake', 'channel', 'x', '椎茸の生産から')");
+    const db = library("INSERT INTO videos (video_id, channel_id, title, uploader_title) VALUES ('shiitake', 'channel', 'x', '椎茸の生産から')");
     sync(db, "Culture de champignons shiitakés", null);
-    expect(row(db)).toEqual({ title: "Culture de champignons shiitakés", title_original: "椎茸の生産から" });
+    expect(row(db)).toEqual({ title: "Culture de champignons shiitakés", uploader_title: "椎茸の生産から" });
   });
 });
 

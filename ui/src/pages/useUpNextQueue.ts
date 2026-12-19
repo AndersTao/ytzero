@@ -57,8 +57,9 @@ export function useUpNextQueue({ currentVideoId, direction, navigate, queue }: {
   // Running on through a list starts each entry where it begins; a feed hands
   // you a video you may well have left part-way through, and that position is
   // still yours.
+  // A transition the viewer did not ask for by clicking, which the watch page treats differently.
   const queueState = useCallback(
-    () => queue ? { state: { playbackQueue: queue, fromStart: isContinuousPlaylistQueue(queue) } } : undefined,
+    () => ({ state: { ...(queue ? { playbackQueue: queue, fromStart: isContinuousPlaylistQueue(queue) } : {}), watchAutoplayTransition: true } }),
     [queue],
   );
 

@@ -97,7 +97,10 @@ export function audioStallStep(
   // can take seconds while yt-dlp resolves; rebuilding it there would only
   // restart the wait. Starvation is a claim about playback that had begun.
   const started = sample.currentTime > 0;
-  const wantsToPlay = started && !sample.paused && !sample.ended && !sample.seeking;
+  // The nudge is itself a seek that cannot finish when nothing is buffered there, so once
+  // nudged, seeking no longer excuses the starvation; otherwise the rebuild is never reached.
+  const seeking = sample.seeking && !state.nudged;
+  const wantsToPlay = started && !sample.paused && !sample.ended && !seeking;
   const starved = sample.bufferedAhead < STARVED_BUFFER_SECONDS || sample.readyState < HAVE_FUTURE_DATA;
 
   if (!wantsToPlay || !starved) {

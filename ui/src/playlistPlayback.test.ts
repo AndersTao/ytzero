@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { isContinuousPlaylistQueue, playbackEndAction, playlistContinueTarget, playlistStartTarget, videosInPlaylistOrder } from "./playlistPlayback";
+import { isContinuousPlaylistQueue, playbackEndAction, playlistContinueTarget, playlistStartTarget, sidebarPlaylistPlay, videosInPlaylistOrder } from "./playlistPlayback";
 import type { PlaybackQueueContext } from "./playbackQueue";
 
 const item = (id: string, watched: number | null = null, status: "inbox" | "archived" = "inbox") => ({ id, watched, status });
@@ -88,5 +88,26 @@ describe("one press of play on a whole list", () => {
 
   test("an empty list has nowhere to start", () => {
     expect(playlistStartTarget([])).toBe(null);
+  });
+});
+
+describe("pressing play on a playlist in the sidebar", () => {
+  const playlist = { portable_uuid: "playlist-uuid" };
+  const videos = [{ video_id: "a", watched: 1, status: "inbox" as const }, { video_id: "b", watched: null, status: "inbox" as const }];
+
+  // The same two options the playlist's own page passes: without `audio` a
+  // browser with no remembered profile opens the headphones button in video,
+  // and without `fromStart` the list resumes at a position left by another visit.
+  test("starts from the beginning and carries the audio choice", () => {
+    for (const audioOnly of [true, false]) {
+      const play = sidebarPlaylistPlay(playlist, videos, audioOnly)!;
+      expect(play.video.video_id).toBe("b");
+      expect(play.queue).toEqual({ version: 1, kind: "user-playlist", playlistUuid: "playlist-uuid", sort: "playlist-order" });
+      expect(play.options).toEqual({ fromStart: true, audio: audioOnly });
+    }
+  });
+
+  test("has nothing to play for an empty list", () => {
+    expect(sidebarPlaylistPlay(playlist, [], true) === null).toBe(true);
   });
 });

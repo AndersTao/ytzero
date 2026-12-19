@@ -3,6 +3,8 @@ import { log } from "./logger";
 import { readYouTubeResponse } from "./youtubeRateLimit";
 import { sapisidFrom, sapisidHash } from "./youtubeInnerTube";
 import { languageHeaders } from "./youtubeLanguageCookie";
+import { youtubeFetch } from "./youtubeFetch";
+import { parseAbbreviatedCount as parseLocaleCount } from "./youtubeLocaleText";
 import type { ChannelSearchResult, PublishedAgo, SearchResult } from "./youtube";
 import { readCount } from "./countText";
 import { parseCompactCount, type PanelLanguage } from "./relatedVideoText";
@@ -31,7 +33,8 @@ interface YoutubeSearchDependencies {
  * it is what the rest of the file and its tests call.
  */
 export function parseAbbreviatedCount(text: string): number | null {
-  return readCount(text);
+  // The grammars above first; the locale table fills in what they do not read.
+  return readCount(text) ?? parseLocaleCount(text);
 }
 
 /**
@@ -205,7 +208,7 @@ function collectSearchChannels(data: any): ChannelSearchResult[] {
 
 async function fetchSearchData(query: string, filter = "", language: PanelLanguage = "en"): Promise<any | null> {
   const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}${filter}`;
-  const res = await fetch(url, { headers: fetchHeaders(language) });
+  const res = await youtubeFetch(url, { headers: fetchHeaders(language) });
   if (!res.ok) throw new Error(`YouTube search failed (${res.status})`);
   return extractInitialData(await res.text());
 }

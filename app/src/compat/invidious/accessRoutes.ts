@@ -1,58 +1,81 @@
 import type { Context, Hono } from "hono";
 import { isChildUser } from "../../childTime";
-import { invidiousCompatEnabled } from "./enabled";
-import { MAX_TOKENS_PER_PROFILE, mintToken, renameToken, revokeToken, tokenCount, tokenStates } from "./tokens";
+import { requestOrigin } from "../../auth";
+import { database } from "../../database";
+import { profileUsername } from "../../profileCredentials";
+import {
+  ClientTokenError,
+  createClientToken,
+  listClientTokens,
+  MAX_TOKENS_PER_PROFILE,
+  renameClientToken,
+  revokeClientToken,
+} from "./tokens";
+import { invidiousCompatEnabled, invidiousCompatEnvironment, setInvidiousCompatEnabled } from "./policy";
 
-type ApiEnvironment = { Variables: { userId: number; sessionAdmin?: boolean; profileAdmin?: boolean } };
+type ApiEnvironment = { Variables: { userId: number; sessionAdmin?: boolean; profileAdmin?: boolean; permissionGroupUuid?: string } };
 type Api = Hono<ApiEnvironment>;
 type ApiContext = Context<ApiEnvironment>;
 
 /**
- * Where a profile gets the tokens its apps sign in with: one per app or
- * device, each under a name, so one can be revoked without signing the
- * others out.
- *
- * These live on the authenticated API rather than beside the dialect's own
- * routes: minting a credential is something the person already signed in here
- * does, for themselves. A client never reaches them.
+ * Where the application's own UI manages the Invidious API: the administrator's
+ * switch and each profile's client tokens. Minting a credential is something a
+ * signed-in person does for themselves, so a token is created for the active
+ * profile only, shown once in the response, and never retrievable again.
  */
-export function registerInvidiousAccessRoutes(api: Api, currentUserId: (context: ApiContext) => number): void {
-  api.get("/invidious/tokens", async (c) => {
-    const tokens = await tokenStates(currentUserId(c));
+export function registerInvidiousAccessRoutes(
+  api: Api,
+  access: { currentUserId: (context: ApiContext) => number; isAdmin: (context: ApiContext) => boolean },
+): void {
+  const { currentUserId, isAdmin } = access;
+
+  api.get("/invidious/status", async (c) => {
+    const userId = currentUserId(c);
+    c.header("Cache-Control", "private, no-store");
+    const environment = invidiousCompatEnvironment();
+    const profile = await database.prepare("SELECT name FROM users WHERE id = ?").get<{ name: string }>(userId);
     return c.json({
-      enabled: invidiousCompatEnabled(),
-      limit: MAX_TOKENS_PER_PROFILE,
-      tokens: tokens.map((token) => ({ id: token.id, name: token.name, created_at: token.createdAt, last_used_at: token.lastUsedAt })),
+      enabled: await invidiousCompatEnabled(),
+      environment_managed: environment !== null,
+      can_manage: isAdmin(c),
+      // A restricted profile gets no tokens: the API serves a library without the limits applied to it.
+      tokens_allowed: !await isChildUser(userId),
+      max_tokens: MAX_TOKENS_PER_PROFILE,
+      server_url: requestOrigin(c),
+      username: profileUsername(profile?.name, userId),
+      tokens: await listClientTokens(userId),
     });
   });
 
-  /*
-   * The only moment the token exists in readable form. What is stored is a
-   * keyed hash, so this answer cannot be produced again.
-   */
+  api.put("/invidious/policy", async (c) => {
+    if (!isAdmin(c)) return c.json({ error: "admin only" }, 403);
+    if (invidiousCompatEnvironment() !== null) return c.json({ error: "managed by environment" }, 409);
+    const body = await c.req.json().catch(() => ({})) as { enabled?: unknown };
+    if (typeof body.enabled !== "boolean") return c.json({ error: "enabled must be boolean" }, 400);
+    await setInvidiousCompatEnabled(body.enabled);
+    return c.json({ enabled: body.enabled });
+  });
+
   api.post("/invidious/tokens", async (c) => {
     const userId = currentUserId(c);
-    /*
-     * Not for a restricted profile. The dialect serves a library without any of
-     * the limits this server puts on one — no local-only rule, no hidden live
-     * streams, no watch-time ceiling — so a token minted here would be a way
-     * around all of them, held by the person they apply to.
-     */
     if (await isChildUser(userId)) return c.json({ error: "not allowed" }, 403);
-    if (await tokenCount(userId) >= MAX_TOKENS_PER_PROFILE) return c.json({ error: "too many tokens" }, 409);
-    const body = await c.req.json().catch(() => ({})) as { name?: unknown };
-    const { id, token } = await mintToken(userId, body.name);
-    return c.json({ id, token });
+    const body = await c.req.json().catch(() => ({})) as { label?: unknown };
+    try {
+      const created = await createClientToken(userId, body.label);
+      c.header("Cache-Control", "private, no-store");
+      return c.json(created, 201);
+    } catch (error) {
+      if (error instanceof ClientTokenError) return c.json({ error: error.message }, error.status);
+      throw error;
+    }
   });
 
   api.patch("/invidious/tokens/:id", async (c) => {
-    const body = await c.req.json().catch(() => ({})) as { name?: unknown };
-    const renamed = await renameToken(currentUserId(c), Number(c.req.param("id")), body.name);
-    return renamed ? c.json({ ok: true }) : c.json({ error: "not found" }, 404);
+    const body = await c.req.json().catch(() => ({})) as { label?: unknown };
+    return await renameClientToken(currentUserId(c), c.req.param("id"), body.label) ? c.json({ ok: true }) : c.json({ error: "not found" }, 404);
   });
 
   api.delete("/invidious/tokens/:id", async (c) => {
-    const revoked = await revokeToken(currentUserId(c), Number(c.req.param("id")));
-    return revoked ? c.json({ ok: true }) : c.json({ error: "not found" }, 404);
+    return await revokeClientToken(currentUserId(c), c.req.param("id")) ? c.json({ ok: true }) : c.json({ error: "not found" }, 404);
   });
 }

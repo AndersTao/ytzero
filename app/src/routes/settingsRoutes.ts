@@ -2,6 +2,7 @@ import type { Context, Hono } from "hono";
 import { publishAppEvent } from "../appEvents";
 import { database } from "../database";
 import { getSetting, getUserSetting, GLOBAL_SETTING_KEYS, SETTING_DEFAULTS, setSetting, setUserSetting } from "../db";
+import { invalidateAudioSources, invalidateDirectVideoSources } from "../downloader";
 import { normalizeVideoCardSetting, validateVideoCardSettings } from "../videoCardActions";
 import { PROFILE_PERMISSION_AREAS, isProfilePermissionArea, type ProfilePermissionArea } from "../profilePermissions";
 import { accessControlSnapshot, effectivePermissions, groupMemberCount, updateGroupPermissions, updateProfileAccess } from "../accessControl";
@@ -9,11 +10,15 @@ import { computeShowFrom, SCHEDULE_BUCKETS } from "../scheduleTime";
 import { configuredTimeZone, isValidTimeZone, timeZoneIsEnvironmentLocked } from "../timeZone";
 import { normalizeKeyboardShortcutSetting } from "../keyboardShortcutSettings";
 import { warmPotProvider } from "../ytdlpPotProvider";
-import { isLanguage } from "../../../shared/uiLanguages";
+import { isLanguage, normalizePlayerLanguageSetting } from "../../../shared/uiLanguages";
 import { removeRoleFromExternalMappings } from "../externalRoleMappings";
 import { normalizeYouTubeTitleLanguage } from "../youtubeRequestLanguage";
 import { normalizePlaybackSpeed, normalizePlaybackSpeedOptionsSetting } from "../../../shared/playbackSpeeds";
-import { isWatchCommentsSetting, normalizeWatchCommentsMode } from "../../../shared/watchComments";
+import { isWatchCommentsLimitSetting, isWatchCommentsSetting, normalizeWatchCommentsMode } from "../../../shared/watchComments";
+import { parseUiFontSetting } from "../../../shared/uiFont";
+import { isSurfaceMaterial } from "../../../shared/surfaceMaterial";
+import { parseSurfaceTint, parseSurfaceTintStrength } from "../../../shared/surfaceTint";
+import { isSeasonalLogoSetting, isSeasonalParticlePlacement, isSeasonalThemeSetting, parseSeasonalThemeHidden, parseSeasonalThemeSchedule, serializeSeasonalThemeHidden, serializeSeasonalThemeSchedule } from "../../../shared/seasonalTheme";
 import { isChannelOpenSyncMode } from "../../../shared/channelSyncModes";
 
 type ApiEnvironment = { Variables: { userId: number; sessionAdmin?: boolean; profileAdmin?: boolean } };
@@ -249,6 +254,11 @@ api.put("/settings", async (c) => {
   if ("youtube_title_language" in body && normalizeYouTubeTitleLanguage(body.youtube_title_language) !== body.youtube_title_language) {
     return c.json({ error: "unsupported video title language" }, 400);
   }
+  for (const key of ["player_hl", "player_cc_lang"]) {
+    if (key in body && normalizePlayerLanguageSetting(body[key]) !== body[key]) {
+      return c.json({ error: "unsupported player language" }, 400);
+    }
+  }
   if ("timezone" in body && timeZoneIsEnvironmentLocked()) return c.json({ error: "timezone is controlled by the TZ environment variable" }, 409);
   if ("timezone" in body && !isValidTimeZone(body.timezone)) return c.json({ error: "invalid timezone" }, 400);
   const videoCardSettingsError = validateVideoCardSettings(body); if (videoCardSettingsError) return c.json({ error: videoCardSettingsError }, 400);
@@ -261,8 +271,38 @@ api.put("/settings", async (c) => {
   if ("watch_show_comments" in body && !isWatchCommentsSetting(body.watch_show_comments)) {
     return c.json({ error: "invalid watch comments mode" }, 400);
   }
+  if ("watch_comments_limit" in body && !isWatchCommentsLimitSetting(body.watch_comments_limit)) {
+    return c.json({ error: "invalid watch comments limit" }, 400);
+  }
   if ("channel_open_sync" in body && !isChannelOpenSyncMode(body.channel_open_sync)) {
     return c.json({ error: "invalid channel open sync mode" }, 400);
+  }
+  if ("seasonal_theme" in body && !isSeasonalThemeSetting(body.seasonal_theme)) {
+    return c.json({ error: "invalid seasonal theme" }, 400);
+  }
+  if ("seasonal_particles" in body && !isSeasonalParticlePlacement(body.seasonal_particles)) {
+    return c.json({ error: "invalid seasonal particle placement" }, 400);
+  }
+  if ("seasonal_logo" in body && !isSeasonalLogoSetting(body.seasonal_logo)) {
+    return c.json({ error: "invalid seasonal logo setting" }, 400);
+  }
+  if ("seasonal_theme_hidden" in body && parseSeasonalThemeHidden(body.seasonal_theme_hidden) === null) {
+    return c.json({ error: "invalid hidden seasonal themes" }, 400);
+  }
+  if ("seasonal_theme_schedule" in body && parseSeasonalThemeSchedule(body.seasonal_theme_schedule) === null) {
+    return c.json({ error: "invalid seasonal theme schedule" }, 400);
+  }
+  if ("ui_font" in body && parseUiFontSetting(body.ui_font) === null) {
+    return c.json({ error: "invalid interface font" }, 400);
+  }
+  if ("surface_material" in body && !isSurfaceMaterial(body.surface_material)) {
+    return c.json({ error: "invalid surface material" }, 400);
+  }
+  if ("surface_tint" in body && parseSurfaceTint(body.surface_tint) === null) {
+    return c.json({ error: "invalid surface tint" }, 400);
+  }
+  if ("surface_tint_strength" in body && parseSurfaceTintStrength(body.surface_tint_strength) === null) {
+    return c.json({ error: "invalid surface tint strength" }, 400);
   }
   for (const key of Object.keys(SETTING_DEFAULTS)) {
     if (key === "child_lock_pin_hash" || key === "child_lock_enabled") continue;
@@ -279,7 +319,17 @@ api.put("/settings", async (c) => {
             ? normalizePlaybackSpeedOptionsSetting(body[key])!
             : key === "watch_show_comments"
               ? normalizeWatchCommentsMode(body[key])
-              : normalizeVideoCardSetting(key, body[key]);
+              : key === "ui_font"
+                ? parseUiFontSetting(body[key])!
+                : key === "surface_tint"
+                  ? parseSurfaceTint(body[key])!
+                  : key === "surface_tint_strength"
+                    ? parseSurfaceTintStrength(body[key])!
+                : key === "seasonal_theme_hidden"
+                  ? serializeSeasonalThemeHidden(body[key])
+                  : key === "seasonal_theme_schedule"
+                    ? serializeSeasonalThemeSchedule(body[key])
+                  : normalizeVideoCardSetting(key, body[key]);
       await setUserSetting(uid, key, value);
     }
   }
@@ -289,6 +339,10 @@ api.put("/settings", async (c) => {
       await database.prepare("UPDATE user_videos SET show_from = ? WHERE status = 'queued' AND bucket = ?")
         .run(computeShowFrom(bucket, now, String(body.timezone)), bucket);
     }
+  }
+  if ("language" in body || "player_hl" in body || "player_cc_lang" in body) {
+    invalidateAudioSources(uid);
+    invalidateDirectVideoSources(uid);
   }
   return c.json({ ok: true });
 });

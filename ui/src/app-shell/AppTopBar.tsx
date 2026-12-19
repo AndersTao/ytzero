@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { Menu, Play, RefreshCw } from "lucide-react";
 import type { ProfilePermissions } from "../api";
@@ -6,6 +6,7 @@ import { emit, subscribe } from "../events";
 import { useI18n } from "../i18n";
 import ProfileMenu from "../components/ProfileMenu";
 import AppSearchBox from "./AppSearchBox";
+import { SeasonalLogoAccessory, SeasonalTopbarParticles, useSeasonalLogoTheme } from "../seasonal/SeasonalEffects";
 import { toggleSidebar } from "./sidebarVisibility";
 import SessionPlayQueueMenu from "./SessionPlayQueueMenu";
 
@@ -46,6 +47,8 @@ export default function AppTopBar({
   incognito,
   onIncognitoChange,
 }: AppTopBarProps) {
+  const seasonalLogoTheme = useSeasonalLogoTheme();
+  const seasonal = incognito ? null : seasonalLogoTheme; // incognito keeps its own logo
   const location = useLocation();
   const { t } = useI18n();
   const [solid, setSolid] = useState(window.scrollY > 8);
@@ -98,6 +101,7 @@ export default function AppTopBar({
       className={`topbar${solid ? " topbar--solid" : ""}${incognito ? " topbar--incognito" : ""}${feedRefreshing ? " topbar--feed-refreshing" : ""}`}
       aria-busy={feedRefreshing}
     >
+      {!incognito && <SeasonalTopbarParticles />}
       <button className="sidebar-toggle-btn" aria-label={t("Menu")} onClick={toggleSidebar}>
         <Menu size={20} />
       </button>
@@ -125,9 +129,14 @@ export default function AppTopBar({
           });
         }}
       >
-        <span className={`logo-mark${incognito ? " logo-mark--incognito" : ""}`} style={incognito ? undefined : { background: appIconColor }}>
+        <span
+          className={`logo-mark${incognito ? " logo-mark--incognito" : seasonal ? " logo-mark--seasonal" : ""}`}
+          data-seasonal-theme={seasonal ?? undefined}
+          style={incognito ? undefined : seasonal ? ({ "--logo-icon-color": appIconColor } as CSSProperties) : { background: appIconColor }}
+        >
           <span className="topbar-logo-default-icon">{incognito ? <SpyLogo /> : <Play fill="currentColor" />}</span>
           <RefreshCw className="topbar-logo-refresh-icon" aria-hidden="true" />
+          {seasonal && <SeasonalLogoAccessory theme={seasonal} />}
         </span>
         <span className="logo-text">{appName}</span>
       </Link>

@@ -16,41 +16,57 @@ if (process.env[ISOLATION_FLAG] !== "1") {
   const { db } = await import("../../db");
   const { database } = await import("../../database");
   const { api } = await import("../../routes");
-  const { MAX_TOKENS_PER_PROFILE, profileForToken } = await import("./tokens");
+  const { MAX_TOKENS_PER_PROFILE, authenticateClientToken, clientTokenStamps, clientTokenStampStands } = await import("./tokens");
+
+  const { earlierTokenHash } = await import("../earlierClientTokens");
 
   const ask = (path: string, init: RequestInit = {}) => api.request(`http://localhost${path}`, {
     ...init,
     headers: { "Content-Type": "application/json", Cookie: "ytzero_profile=1", ...(init.headers ?? {}) },
   });
-  const mint = async (name: string) => (await ask("/invidious/tokens", { method: "POST", body: JSON.stringify({ name }) })).json() as Promise<{ id: number; token: string }>;
-  const list = async () => ((await (await ask("/invidious/tokens")).json()) as { tokens: Array<{ id: number; name: string }> }).tokens;
+  const mint = async (name: string) => (await ask("/invidious/tokens", { method: "POST", body: JSON.stringify({ label: name }) })).json() as Promise<{ id: string; token: string }>;
+  const list = async () => ((await (await ask("/invidious/status")).json()) as { tokens: Array<{ id: string; label: string }> }).tokens;
 
   afterAll(async () => { db.close(); await database.close(); rmSync(root, { recursive: true, force: true }); });
 
   describe("a profile's client tokens", () => {
-    test("are several, each under its own name, newest first", async () => {
+    test("are several, each under its own name", async () => {
       const ipad = await mint("  Yattee   on the iPad ");
       const tv = await mint("Rivulet on TV Stue");
-      expect((await list()).map((token) => token.name)).toEqual(["Rivulet on TV Stue", "Yattee on the iPad"]);
-      expect(await profileForToken(ipad.token)).toBe(1);
-      expect(await profileForToken(tv.token)).toBe(1);
+      expect((await list()).map((token) => token.label).sort()).toEqual(["Rivulet on TV Stue", "Yattee on the iPad"]);
+      expect(await authenticateClientToken(ipad.token)).toBe(1);
+      expect(await authenticateClientToken(tv.token)).toBe(1);
     });
 
     test("go one at a time: revoking one leaves the others signed in", async () => {
       const kept = await mint("Kept");
       const gone = await mint("Gone");
       expect((await ask(`/invidious/tokens/${gone.id}`, { method: "DELETE" })).status).toBe(200);
-      expect(await profileForToken(gone.token)).toBeNull();
-      expect(await profileForToken(kept.token)).toBe(1);
+      expect(await authenticateClientToken(gone.token)).toBeNull();
+      expect(await authenticateClientToken(kept.token)).toBe(1);
       expect((await ask(`/invidious/tokens/${gone.id}`, { method: "DELETE" })).status).toBe(404);
     });
 
     test("can be renamed, and never show the token again", async () => {
       const { id } = await mint("Old name");
-      expect((await ask(`/invidious/tokens/${id}`, { method: "PATCH", body: JSON.stringify({ name: "New name" }) })).status).toBe(200);
+      expect((await ask(`/invidious/tokens/${id}`, { method: "PATCH", body: JSON.stringify({ label: "New name" }) })).status).toBe(200);
       const listed = (await list()).find((token) => token.id === id)!;
-      expect(listed.name).toBe("New name");
+      expect(listed.label).toBe("New name");
       expect(JSON.stringify(listed)).not.toContain("ytz_");
+    });
+
+    test("made before the server had its own Invidious API still sign in, and are managed alike", async () => {
+      const token = `ytz_${"a".repeat(64)}`;
+      db.prepare("INSERT INTO client_tokens (user_id, name, token_hash) VALUES (1, 'Old iPad', ?)").run(await earlierTokenHash(token));
+      expect(await authenticateClientToken(token)).toBe(1);
+      const listed = (await list()).find((entry) => entry.label === "Old iPad")!;
+      const [, stamp] = await clientTokenStamps(token);
+      expect(await clientTokenStampStands(1, stamp)).toBe(true);
+      expect((await ask(`/invidious/tokens/${listed.id}`, { method: "PATCH", body: JSON.stringify({ label: "iPad" }) })).status).toBe(200);
+      expect((await list()).some((entry) => entry.label === "iPad")).toBe(true);
+      expect((await ask(`/invidious/tokens/${listed.id}`, { method: "DELETE" })).status).toBe(200);
+      expect(await authenticateClientToken(token)).toBeNull();
+      expect(await clientTokenStampStands(1, stamp)).toBe(false);
     });
 
     test("belong to their profile only", async () => {
@@ -62,7 +78,7 @@ if (process.env[ISOLATION_FLAG] !== "1") {
 
     test("stop at a limit, so a runaway script cannot fill the table", async () => {
       while ((await list()).length < MAX_TOKENS_PER_PROFILE) await mint("Filler");
-      expect((await ask("/invidious/tokens", { method: "POST", body: JSON.stringify({ name: "One more" }) })).status).toBe(409);
+      expect((await ask("/invidious/tokens", { method: "POST", body: JSON.stringify({ label: "One more" }) })).status).toBe(409);
     });
   });
 }

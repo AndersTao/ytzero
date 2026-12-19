@@ -1,5 +1,5 @@
 import type { Video } from "./apiTypes";
-import type { PlaybackQueueContext } from "./playbackQueue";
+import type { PlaybackQueueContext, PlayOptions } from "./playbackQueue";
 
 export type PlaybackEndAction = "stop" | "offer" | "advance";
 
@@ -50,6 +50,28 @@ export function playlistContinueTarget<T extends Pick<Video, "status" | "watched
  */
 export function playlistStartTarget<T extends Pick<Video, "status" | "watched">>(videos: readonly T[]): T | null {
   return playlistContinueTarget(videos) ?? videos[0] ?? null;
+}
+
+/**
+ * What the sidebar's play and headphones buttons hand to the player.
+ *
+ * Opening a list is not resuming a video, so the position remembered for an
+ * entry is ignored (`fromStart`), and the audio choice travels with the
+ * navigation rather than relying on a profile this browser may not remember.
+ * These are the options the playlist's own page passes.
+ */
+export function sidebarPlaylistPlay<T extends Pick<Video, "status" | "watched">>(
+  playlist: { portable_uuid: string },
+  videos: readonly T[],
+  audioOnly: boolean,
+): { video: T; queue: PlaybackQueueContext; options: PlayOptions } | null {
+  const video = playlistStartTarget(videos);
+  if (!video) return null;
+  return {
+    video,
+    queue: { version: 1, kind: "user-playlist", playlistUuid: playlist.portable_uuid, sort: "playlist-order" },
+    options: { fromStart: true, audio: audioOnly },
+  };
 }
 
 export function videosInPlaylistOrder<T extends Pick<Video, "video_id">>(videos: readonly T[], order: readonly string[]): T[] {

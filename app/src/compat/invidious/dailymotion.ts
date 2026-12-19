@@ -11,9 +11,9 @@ import {
 import { srtToVtt } from "../../downloader";
 import { log } from "../../logger";
 import { dailymotionVideoDetail } from "../../dailymotion";
-import { mediaSecret } from "./media";
+import { compatSigningSecret } from "./policy";
 import { videoFromDailymotion } from "./shapes";
-import { mediaSignature, mediaTokenValid, TOKEN_TTL_SECONDS } from "./mediaToken";
+import { LINK_TTL_SECONDS, linkSignature, linkValid } from "./signedLinks";
 
 /**
  * Dailymotion, played by a client that has never heard of it.
@@ -47,12 +47,13 @@ export function prefixedDailymotionId(videoId: string): string {
  *
  * A separate token per child would mean minting one for every segment of a
  * playlist we rewrite line by line, and revoking nothing sooner: they all name
- * the same video for the same six hours. So the master playlist is signed and
+ * the same video for the same three hours. So the master playlist is signed and
  * every address it leads to carries that signature onwards.
  */
 async function credentials(videoId: string, now: number = Date.now()): Promise<string> {
-  const expires = Math.floor(now / 1000) + TOKEN_TTL_SECONDS;
-  const signature = mediaSignature(await mediaSecret(), "dailymotion", videoId, expires);
+  const expires = Math.floor(now / 1000) + LINK_TTL_SECONDS;
+  // No profile to name: these links carry no account, so the profile slot is 0.
+  const signature = linkSignature(await compatSigningSecret(), "dailymotion", 0, videoId, expires);
   return `expires=${expires}&signature=${signature}`;
 }
 
@@ -97,8 +98,8 @@ export function registerDailymotionMediaRoutes(app: Hono): void {
   const allowed = async (c: { req: { param: (k: string) => string | undefined; query: (k: string) => string | undefined } }) => {
     const videoId = c.req.param("id") ?? "";
     if (!validDailymotionVideoId(videoId)) return null;
-    const holds = mediaTokenValid(
-      await mediaSecret(), "dailymotion", videoId, c.req.query("expires"), c.req.query("signature"),
+    const holds = linkValid(
+      await compatSigningSecret(), "dailymotion", 0, videoId, c.req.query("expires"), c.req.query("signature"),
     );
     return holds ? videoId : null;
   };

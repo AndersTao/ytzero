@@ -3,10 +3,11 @@ import "./SettingsPage.css";
 import { createPortal } from "react-dom";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { AlertTriangle, ArchiveRestore, ArrowRight, Check, CheckCircle2, ChevronDown, ChevronUp, Clock, Download, ExternalLink, Eye, EyeOff, FileText, Filter, FolderUp, GripVertical, Info, ListMinus, LoaderCircle, ListMusic, Pencil, Play, Plug, Plus, RefreshCw, RotateCcw, ShieldCheck, Sparkles, Trash2, Tv, UserMinus, UserPlus, UsersRound, Wrench, X, Zap } from "lucide-react";
-import { api, type AppChangelog, type AppLogs, type AppLogStreamEvent, type AppVersion, type AuthMethod, type Channel, type ChannelManualStatus, type ChildLockStatus, type FilterRule, type FollowedPlaylist, type ClientTokenList, type MembersOnlyVisibility, type PluginManifest, type PluginSettingsResponse, type Profile, type ProfilePermissionArea, type ProfilePermissions, type Rule, type ShortsFeedMode, type Tag, type UpdateCheck, type UserPlaylist, type UserPlaylistRule, type Video, SB_CATEGORIES } from "../api";
+import { api, type AppChangelog, type AppLogs, type AppLogStreamEvent, type AppVersion, type AuthMethod, type Channel, type ChannelManualStatus, type ChildLockStatus, type FilterRule, type FollowedPlaylist, type MembersOnlyVisibility, type PluginManifest, type PluginSettingsResponse, type Profile, type ProfilePermissionArea, type ProfilePermissions, type Rule, type ShortsFeedMode, type Tag, type UpdateCheck, type UserPlaylist, type UserPlaylistRule, type Video, SB_CATEGORIES } from "../api";
 import { parseCustomPlaybackSpeeds } from "../../../shared/playbackSpeeds";
-import { normalizeWatchCommentsMode, type WatchCommentsMode } from "../../../shared/watchComments";
+import { DEFAULT_WATCH_COMMENTS_LIMIT, normalizeWatchCommentsLimit, normalizeWatchCommentsMode, type WatchCommentsMode } from "../../../shared/watchComments";
 import { normalizeChannelOpenSyncMode, type ChannelOpenSyncMode } from "../../../shared/channelSyncModes";
+import { normalizeScheduledProgressPlacement, type ScheduledProgressPlacement } from "../../../shared/scheduledProgressPlacement";
 import AuthSettings from "../components/AuthSettings";
 import { NAV_ITEMS, normalizeNav, parseNavConfig, type NavConfigEntry } from "../nav";
 import { img } from "../img";
@@ -16,11 +17,20 @@ import TagPickerMenu from "../components/TagPickerMenu";
 import ChannelSearchPicker from "../components/ChannelSearchPicker";
 import Tooltip from "../components/Tooltip";
 import { PlaylistIconPicker } from "../components/PlaylistIcon";
-import { TableSkeleton } from "../components/LoadingState";
 import Popconfirm from "../components/Popconfirm";
 import { emit } from "../events";
 import { formatAgeUnit, formatVideoCount, LANGUAGES, languageName, useI18n, type I18nKey, type Language } from "../i18n";
 import { useDocumentTitle } from "../useDocumentTitle";
+import { applyUiFont } from "../uiFonts";
+import { applySurfaceMaterial, type SurfaceMaterial } from "../surfaceMaterial";
+import { normalizeSurfaceMaterial } from "../../../shared/surfaceMaterial";
+import { normalizeSurfaceTint, normalizeSurfaceTintStrength } from "../../../shared/surfaceTint";
+import { applySurfaceTint } from "../surfaceTint";
+import {
+  normalizeSeasonalLogoSetting, normalizeSeasonalParticlePlacement, normalizeSeasonalThemeHidden, normalizeSeasonalThemeSchedule, normalizeSeasonalThemeSetting,
+  type SeasonalParticlePlacement, type SeasonalTheme, type SeasonalThemeSchedule, type SeasonalThemeSetting,
+} from "../../../shared/seasonalTheme";
+import { setSeasonalPreferences } from "../seasonalTheme";
 import { applyWatchedStyle, parseWatchedStyle, WATCHED_STYLES, type WatchedStyle } from "../watchedStyle";
 import { applyVideoCardActionsMode, parseVideoCardActionsMode, type VideoCardActionsMode } from "../videoCardActions";
 import { applyVideoCardActionConfig, parseVideoCardActionConfig, serializeVideoCardActionConfig, type VideoCardActionConfig } from "../videoCardActionConfig";
@@ -31,12 +41,12 @@ import { DEFAULT_SCREENSHOT_FILENAME_TEMPLATE, parsePlayerScreenshotFormat, type
 import { formatAppDate } from "../dateTime";
 import { mergeRemoteChangelog } from "../changelog";
 import DatabaseSettings from "../components/DatabaseSettings";
-import { scheduleSettingWrite } from "../settingsWriteQueue";
+import { queueSettingWrite, scheduleSettingWrite } from "../settingsWriteQueue";
 import ProfilesSettings, { ProfilePasswordSettings } from "../components/settings/ProfileSettings";
 import { ChannelOwnership, FilterRuleGroups, PlaylistSettingsItem, PluginMultiselect, RuleRow, SidebarNavEditor, TagRow } from "../components/settings/SettingsEditors";
-import { ChangelogNote, LogLine, SettingsLoadingState } from "../components/settings/SettingsSupport";
+import { ChangelogNote, LogLine } from "../components/settings/SettingsSupport";
 
-type Tab = "channels" | "tags" | "playlists" | "display" | "notifications" | "clients" | "plugins" | "sharing" | "advanced" | "profiles" | "auth" | "cluster";
+type Tab = "channels" | "tags" | "playlists" | "display" | "notifications" | "plugins" | "sharing" | "clients" | "advanced" | "profiles" | "auth" | "cluster";
 const TIME_ZONES = (() => {
   const intl = Intl as typeof Intl & { supportedValuesOf?: (key: "timeZone") => string[] };
   const supported = intl.supportedValuesOf?.("timeZone") ?? [
@@ -52,15 +62,9 @@ const SETTINGS_AREAS: { id: Tab; primaryOnly?: boolean }[] = [
   { id: "playlists" },
   { id: "display" },
   { id: "notifications" },
-  /*
-   * A profile's own way into an app, and its own to hand out — so it is not
-   * behind a permission, the way the profile's interface language is not. It
-   * lived in the Profiles tab, which an administrator sees and nobody else
-   * does: every profile but the one that needed it least.
-   */
-  { id: "clients" },
   { id: "plugins" },
   { id: "sharing" },
+  { id: "clients" },
   { id: "advanced", primaryOnly: true },
   { id: "profiles" },
   { id: "auth", primaryOnly: true },
@@ -119,8 +123,10 @@ export function useSettingsPageController({ showToast }: { showToast: (message: 
   const [filterRules, setFilterRules] = useState<FilterRule[]>([]);
   const [playlists, setPlaylists] = useState<UserPlaylist[]>([]);
   const [followedPlaylists, setFollowedPlaylists] = useState<FollowedPlaylist[]>([]);
+  const [followedPlaylistsLoaded, setFollowedPlaylistsLoaded] = useState(false);
   const [playlistRules, setPlaylistRules] = useState<Record<number, UserPlaylistRule[]>>({});
   const [plugins, setPlugins] = useState<PluginManifest[]>([]);
+  const [pluginsLoaded, setPluginsLoaded] = useState(false);
   const [pluginSettings, setPluginSettings] = useState<Record<string, PluginSettingsResponse>>({});
   const [pluginSettingsModalId, setPluginSettingsModalId] = useState<string | null>(null);
   const [resettingPluginId, setResettingPluginId] = useState<string | null>(null);
@@ -179,23 +185,34 @@ export function useSettingsPageController({ showToast }: { showToast: (message: 
   const [adminDelegationAvailable, setAdminDelegationAvailable] = useState(false);
   const [activeAuthMethod, setActiveAuthMethod] = useState<AuthMethod>("none");
   const [isChildProfile, setIsChildProfile] = useState<boolean | null>(null);
-  const [invidiousAccess, setInvidiousAccess] = useState<ClientTokenList | null>(null);
   const [shortsFeedMode, setShortsFeedMode] = useState<ShortsFeedMode>("0");
   const [showTopChannels, setShowTopChannels] = useState(true);
   const [hideLiveFromFeed, setHideLiveFromFeed] = useState(false);
   const [watchShowRelated, setWatchShowRelated] = useState(true);
   const [watchCommentsMode, setWatchCommentsMode] = useState<WatchCommentsMode>("disabled");
+  const [watchCommentsLimit, setWatchCommentsLimit] = useState(DEFAULT_WATCH_COMMENTS_LIMIT);
   const [channelPostsTab, setChannelPostsTab] = useState(false);
   const [channelOpenSync, setChannelOpenSync] = useState<ChannelOpenSyncMode>("off");
   const [feedMaxAgeValue, setFeedMaxAgeValue] = useState("6");
   const [feedMaxAgeUnit, setFeedMaxAgeUnit] = useState<FeedMaxAgeUnit>("months");
   const [keepWatchedInFeed, setKeepWatchedInFeed] = useState(false);
   const [savedForLaterOnMain, setSavedForLaterOnMain] = useState(true);
+  const [feedDayDividers, setFeedDayDividers] = useState(false);
+  const [scheduledProgressPlacement, setScheduledProgressPlacement] = useState<ScheduledProgressPlacement>("scheduled");
   const [feedAutoplayEnabled, setFeedAutoplayEnabled] = useState(false);
   const [feedAutoplayBehavior, setFeedAutoplayBehavior] = useState<"autoplay" | "prompt">("autoplay");
   const [feedAutoplayDirection, setFeedAutoplayDirection] = useState<"oldest" | "newest">("newest");
   const [membersOnlyVisibility, setMembersOnlyVisibility] = useState<MembersOnlyVisibility>("everywhere");
   const [watchedStyle, setWatchedStyle] = useState<WatchedStyle>("dimmed");
+  const [uiFont, setUiFont] = useState("");
+  const [surfaceMaterial, setSurfaceMaterial] = useState<SurfaceMaterial>("default");
+  const [surfaceTint, setSurfaceTint] = useState("");
+  const [surfaceTintStrength, setSurfaceTintStrength] = useState(12);
+  const [seasonalTheme, setSeasonalTheme] = useState<SeasonalThemeSetting>("auto");
+  const [seasonalParticles, setSeasonalParticles] = useState<SeasonalParticlePlacement>("background");
+  const [seasonalLogo, setSeasonalLogo] = useState(true);
+  const [seasonalHidden, setSeasonalHidden] = useState<SeasonalTheme[]>([]);
+  const [seasonalSchedule, setSeasonalSchedule] = useState<SeasonalThemeSchedule>({});
   const [videoCardActions, setVideoCardActions] = useState<VideoCardActionsMode>("hover");
   const [videoCardActionConfig, setVideoCardActionConfig] = useState<VideoCardActionConfig>(() => parseVideoCardActionConfig(null));
   const [videoCardSize, setVideoCardSize] = useState(248);
@@ -210,6 +227,7 @@ export function useSettingsPageController({ showToast }: { showToast: (message: 
   const [playerDefaultSource, setPlayerDefaultSource] = useState("youtube");
   const [playerSpeed, setPlayerSpeed] = useState("1");
   const [playerSpeedOptions, setPlayerSpeedOptions] = useState<string[]>([]);
+  const [watchAutoplayOnLoad, setWatchAutoplayOnLoad] = useState(false);
   const [keyboardSeekSeconds, setKeyboardSeekSeconds] = useState("5");
   const [screenshotFormat, setScreenshotFormat] = useState<PlayerScreenshotFormat>("jpeg");
   const [screenshotQuality, setScreenshotQuality] = useState("0.92");
@@ -322,7 +340,8 @@ export function useSettingsPageController({ showToast }: { showToast: (message: 
         const pairs = await Promise.all(r.plugins.map(async (plugin) => [plugin.id, await api.pluginSettings(plugin.id)] as const));
         setPluginSettings(Object.fromEntries(pairs));
       })
-      .catch(console.error);
+      .catch(console.error)
+      .finally(() => setPluginsLoaded(true));
   }, []);
 
   useEffect(() => {
@@ -379,7 +398,7 @@ export function useSettingsPageController({ showToast }: { showToast: (message: 
   }, [advancedSubTab, logs, logsAutoScroll]);
 
   const loadFollowedPlaylists = useCallback(() => {
-    api.followedPlaylists().then((result) => setFollowedPlaylists(result.playlists)).catch(console.error);
+    api.followedPlaylists().then((result) => setFollowedPlaylists(result.playlists)).catch(console.error).finally(() => setFollowedPlaylistsLoaded(true));
   }, []);
 
   useEffect(() => {
@@ -436,16 +455,13 @@ export function useSettingsPageController({ showToast }: { showToast: (message: 
     setSettingsReady(false);
     setSettingsLoadError("");
     try {
-      const [auth, child, r, cl, permissions, health, invidious] = await Promise.all([
+      const [auth, child, r, cl, permissions, health] = await Promise.all([
         api.authStatus(),
         api.childStatus(),
         api.settings(),
         api.childLock(),
         api.profilePermissions(),
         api.health(),
-        // Loaded with the rest so the navigation is right the first time it is
-        // drawn, and never fatal: an instance without the route still settles.
-        api.clientTokens().catch(() => null),
       ]);
       // "Admin" = primary profile OR an OIDC session in the configured admin group.
       // is_admin drives the admin-only tabs/sections (kept in the isPrimary var).
@@ -454,7 +470,6 @@ export function useSettingsPageController({ showToast }: { showToast: (message: 
       setAdminDelegationAvailable(auth.admin_delegation_available);
       setActiveAuthMethod(auth.method);
       setIsChildProfile(child.is_child);
-      setInvidiousAccess(invidious);
       const name = r.settings.app_name || "YT Zero";
       setAppName(name);
       setAppNameInput(name);
@@ -467,12 +482,15 @@ export function useSettingsPageController({ showToast }: { showToast: (message: 
       setHideLiveFromFeed(r.settings.hide_live_from_feed === "1");
       setWatchShowRelated(r.settings.watch_show_related !== "0");
       setWatchCommentsMode(normalizeWatchCommentsMode(r.settings.watch_show_comments));
+      setWatchCommentsLimit(normalizeWatchCommentsLimit(r.settings.watch_comments_limit));
       setChannelPostsTab(r.settings.channel_posts_tab === "1");
       setChannelOpenSync(normalizeChannelOpenSyncMode(r.settings.channel_open_sync));
       setFeedMaxAgeValue(r.settings.feed_max_age_value || "6");
       setFeedMaxAgeUnit(isFeedMaxAgeUnit(r.settings.feed_max_age_unit) ? r.settings.feed_max_age_unit : "off");
       setKeepWatchedInFeed(r.settings.keep_watched_in_feed === "1");
       setSavedForLaterOnMain(r.settings.main_show_saved_for_later !== "0");
+      setFeedDayDividers(r.settings.feed_day_dividers === "1");
+      setScheduledProgressPlacement(normalizeScheduledProgressPlacement(r.settings.scheduled_progress_placement));
       setFeedAutoplayEnabled(r.settings.feed_autoplay_enabled === "1");
       setFeedAutoplayBehavior(r.settings.feed_autoplay_behavior === "prompt" ? "prompt" : "autoplay");
       setFeedAutoplayDirection(r.settings.feed_autoplay_direction === "newest" ? "newest" : "oldest");
@@ -482,6 +500,16 @@ export function useSettingsPageController({ showToast }: { showToast: (message: 
           : "everywhere"
       );
       setWatchedStyle(parseWatchedStyle(r.settings.watched_style));
+      setUiFont(r.settings.ui_font ?? "");
+      setSurfaceMaterial(normalizeSurfaceMaterial(r.settings.surface_material));
+      setSurfaceTint(normalizeSurfaceTint(r.settings.surface_tint));
+      setSurfaceTintStrength(normalizeSurfaceTintStrength(r.settings.surface_tint_strength));
+      applySurfaceTint(r.settings.surface_tint, r.settings.surface_tint_strength);
+      setSeasonalTheme(normalizeSeasonalThemeSetting(r.settings.seasonal_theme));
+      setSeasonalParticles(normalizeSeasonalParticlePlacement(r.settings.seasonal_particles));
+      setSeasonalLogo(normalizeSeasonalLogoSetting(r.settings.seasonal_logo) === "1");
+      setSeasonalHidden(normalizeSeasonalThemeHidden(r.settings.seasonal_theme_hidden));
+      setSeasonalSchedule(normalizeSeasonalThemeSchedule(r.settings.seasonal_theme_schedule));
       setVideoCardActions(parseVideoCardActionsMode(r.settings.video_card_actions)); setVideoCardActionConfig(parseVideoCardActionConfig(r.settings.video_card_action_buttons));
       setVideoCardSize(parseVideoCardSize(r.settings.grid_size));
       const raw = r.settings.sidebar_nav;
@@ -501,6 +529,7 @@ export function useSettingsPageController({ showToast }: { showToast: (message: 
       setPlayerQuality(r.settings.player_quality);
       setPlayerDefaultSource(r.settings.player_default_source || "youtube");
       setPlayerSpeed(r.settings.player_speed ?? "1");
+      setWatchAutoplayOnLoad(r.settings.watch_autoplay_on_load === "1");
       setPlayerSpeedOptions(parseCustomPlaybackSpeeds(r.settings.player_speed_options));
       setKeyboardSeekSeconds(r.settings.keyboard_seek_seconds ?? "5");
       setScreenshotFormat(parsePlayerScreenshotFormat(r.settings.player_screenshot_format));
@@ -707,6 +736,18 @@ export function useSettingsPageController({ showToast }: { showToast: (message: 
     }
   };
 
+  const changeWatchCommentsLimit = async (next: number) => {
+    const previous = watchCommentsLimit;
+    setWatchCommentsLimit(next);
+    try {
+      await api.updateSettings({ watch_comments_limit: String(next) });
+      showToast(t("displaySettingsSaved"));
+    } catch (error) {
+      setWatchCommentsLimit(previous);
+      showToast(error instanceof Error ? error.message : t("error"));
+    }
+  };
+
   const toggleChannelPostsTab = async () => { const next = !channelPostsTab; setChannelPostsTab(next); await api.updateSettings({ channel_posts_tab: next ? "1" : "0" }); showToast(t("displaySettingsSaved")); };
 
   const changeChannelOpenSync = async (next: ChannelOpenSyncMode) => {
@@ -756,6 +797,32 @@ export function useSettingsPageController({ showToast }: { showToast: (message: 
     }
   };
 
+  const toggleFeedDayDividers = async () => {
+    const previous = feedDayDividers;
+    setFeedDayDividers(!previous);
+    try {
+      await api.updateSettings({ feed_day_dividers: previous ? "0" : "1" });
+      emit("feed-visibility-settings-changed");
+      showToast(t("displaySettingsSaved"));
+    } catch (error) {
+      setFeedDayDividers(previous);
+      showToast(error instanceof Error ? error.message : t("error"));
+    }
+  };
+
+  const changeScheduledProgressPlacement = async (next: ScheduledProgressPlacement) => {
+    const previous = scheduledProgressPlacement;
+    setScheduledProgressPlacement(next);
+    try {
+      await api.updateSettings({ scheduled_progress_placement: next });
+      emit("feed-visibility-settings-changed");
+      showToast(t("displaySettingsSaved"));
+    } catch (error) {
+      setScheduledProgressPlacement(previous);
+      showToast(error instanceof Error ? error.message : t("error"));
+    }
+  };
+
   const toggleFeedAutoplay = async () => {
     const next = !feedAutoplayEnabled;
     setFeedAutoplayEnabled(next);
@@ -800,6 +867,76 @@ export function useSettingsPageController({ showToast }: { showToast: (message: 
     await api.updateSettings({ watched_style: next });
     emit("watched-style-changed");
     showToast(t("displaySettingsSaved"));
+  };
+
+  const changeUiFont = async (next: string) => {
+    const previous = uiFont;
+    setUiFont(next);
+    applyUiFont(next);
+    try {
+      await api.updateSettings({ ui_font: next });
+      showToast(t("displaySettingsSaved"));
+    } catch (error) {
+      setUiFont(previous);
+      applyUiFont(previous);
+      showToast(error instanceof Error ? error.message : t("error"));
+    }
+  };
+
+  const changeSurfaceMaterial = (next: SurfaceMaterial) => {
+    const previous = surfaceMaterial;
+    setSurfaceMaterial(next);
+    applySurfaceMaterial(next);
+    queueSettingWrite("surface_material", { surface_material: next }, {
+      onSaved: () => showToast(t("displaySettingsSaved")),
+      onError: (error) => {
+        setSurfaceMaterial(previous);
+        applySurfaceMaterial(previous);
+        showToast(error instanceof Error ? error.message : t("error"));
+      },
+    });
+  };
+
+  /** The page previews the tint as it changes; writes are debounced so dragging the picker or slider saves once. */
+  const changeSurfaceTint = (patch: { color?: string; strength?: number }) => {
+    const color = patch.color ?? surfaceTint;
+    const strength = patch.strength ?? surfaceTintStrength;
+    setSurfaceTint(color);
+    setSurfaceTintStrength(strength);
+    applySurfaceTint(color, strength);
+    const options = {
+      onSaved: () => showToast(t("displaySettingsSaved")),
+      onError: (error: unknown) => { load(); showToast(error instanceof Error ? error.message : t("error")); },
+    };
+    if (patch.color !== undefined) scheduleSettingWrite("surface_tint", { surface_tint: color }, options);
+    if (patch.strength !== undefined) scheduleSettingWrite("surface_tint_strength", { surface_tint_strength: String(strength) }, options);
+  };
+
+  const changeSeasonal = async (patch: { theme?: SeasonalThemeSetting; particles?: SeasonalParticlePlacement; logo?: boolean; hidden?: SeasonalTheme[]; schedule?: SeasonalThemeSchedule }) => {
+    const previous = { theme: seasonalTheme, particles: seasonalParticles, logo: seasonalLogo, hidden: seasonalHidden, schedule: seasonalSchedule };
+    const apply = (value: typeof previous) => {
+      setSeasonalTheme(value.theme);
+      setSeasonalParticles(value.particles);
+      setSeasonalLogo(value.logo);
+      setSeasonalHidden(value.hidden);
+      setSeasonalSchedule(value.schedule);
+      setSeasonalPreferences({ seasonal_theme: value.theme, seasonal_particles: value.particles, seasonal_logo: value.logo ? "1" : "0", seasonal_theme_hidden: value.hidden, seasonal_theme_schedule: value.schedule });
+    };
+    const next = { ...previous, ...patch };
+    apply(next);
+    try {
+      await api.updateSettings({
+        ...(patch.theme !== undefined && { seasonal_theme: next.theme }),
+        ...(patch.particles !== undefined && { seasonal_particles: next.particles }),
+        ...(patch.logo !== undefined && { seasonal_logo: next.logo ? "1" : "0" }),
+        ...(patch.hidden !== undefined && { seasonal_theme_hidden: JSON.stringify(next.hidden) }),
+        ...(patch.schedule !== undefined && { seasonal_theme_schedule: JSON.stringify(next.schedule) }),
+      });
+      showToast(t("displaySettingsSaved"));
+    } catch (error) {
+      apply(previous);
+      showToast(error instanceof Error ? error.message : t("error"));
+    }
   };
 
   const changeYoutubeTitleLanguage = async (next: "profile" | Language) => {
@@ -1152,16 +1289,11 @@ export function useSettingsPageController({ showToast }: { showToast: (message: 
     const permissionArea = permissionAreaForTab(tabItem.id);
     const hasVisibleChannelSection = tabItem.id !== "channels" || channelSubTabOptions.length > 0;
     const hasVisibleDisplaySection = tabItem.id !== "display" || DISPLAY_PERMISSION_AREAS.some(canManageArea);
-    /*
-     * Shown to every profile that could use it, and to the administrator even
-     * when the instance has not turned the dialect on — that panel is where it
-     * says so, and how it is turned on.
-     */
-    const clientsApply = tabItem.id !== "clients" || (isChildProfile === false && (!!invidiousAccess?.enabled || isPrimary));
     return (!tabItem.primaryOnly || isPrimary)
       && (tabItem.id !== "auth" || canManageAdministrators)
+      // The Invidious API serves a library without the limits applied to restricted profiles.
+      && (tabItem.id !== "clients" || !isChildProfile)
       && (tabItem.id !== "cluster" || clusterAvailable)
-      && clientsApply
       && hasVisibleChannelSection
       && hasVisibleDisplaySection
       && (tabItem.id === "channels" || isPrimary || permissionArea == null || profilePermissions.effective.includes(permissionArea) || (tabItem.id === "profiles" && activeAuthMethod === "per_profile"));
@@ -1196,7 +1328,6 @@ export function useSettingsPageController({ showToast }: { showToast: (message: 
           label: option.label,
         })) : []),
         ...(tabIsVisible("notifications") ? [{ value: "notifications", label: t("notificationSettingsNav") }] : []),
-        ...(tabIsVisible("clients") ? [{ value: "clients", label: t("clientAccessNav") }] : []),
       ],
     },
     {
@@ -1204,6 +1335,7 @@ export function useSettingsPageController({ showToast }: { showToast: (message: 
       items: [
         ...(tabIsVisible("plugins") ? [{ value: "plugins", label: t("pluginsTab") }] : []),
         ...(tabIsVisible("sharing") ? [{ value: "sharing", label: t("publicSharingSettingsNav") }] : []),
+        ...(tabIsVisible("clients") ? [{ value: "clients", label: t("clientAccessNav") }] : []),
         ...(tabIsVisible("profiles") ? [{ value: "profiles", label: t("profiles") }] : []),
         ...(tabIsVisible("auth") ? [{ value: "auth", label: t("authTab") }] : []),
       ],
@@ -1229,7 +1361,7 @@ export function useSettingsPageController({ showToast }: { showToast: (message: 
     if (!visibleAreas.some((tabItem) => tabItem.id === tab)) {
       setTab(visibleAreas[0]?.id ?? "tags");
     }
-  }, [settingsReady, isChildProfile, isPrimary, canManageAdministrators, clusterAvailable, profilePermissions.effective, invidiousAccess?.enabled, tab]);
+  }, [settingsReady, isChildProfile, isPrimary, canManageAdministrators, clusterAvailable, profilePermissions.effective, tab]);
 
   useEffect(() => {
     if (!settingsReady || tab !== "channels" || channelSubTabOptions.some((option) => option.value === channelSubTab)) return;
@@ -1271,6 +1403,10 @@ export function useSettingsPageController({ showToast }: { showToast: (message: 
     changeFeedMaxAge,
     changeMembersOnlyVisibility,
     changeYoutubeTitleLanguage,
+    changeUiFont,
+    changeSurfaceMaterial,
+    changeSurfaceTint,
+    changeSeasonal,
     changeWatchedStyle,
     changelog,
     changelogRemoteError,
@@ -1313,6 +1449,7 @@ export function useSettingsPageController({ showToast }: { showToast: (message: 
     filteredChannels,
     followExternalChannel,
     followedPlaylists,
+    followedPlaylistsLoaded,
     hideLiveFromFeed,
     importFile,
     isChildProfile,
@@ -1321,6 +1458,10 @@ export function useSettingsPageController({ showToast }: { showToast: (message: 
     keyboardSeekSeconds,
     keepWatchedInFeed,
     savedForLaterOnMain,
+    feedDayDividers,
+    toggleFeedDayDividers,
+    scheduledProgressPlacement,
+    changeScheduledProgressPlacement,
     language,
     load,
     loadFollowedPlaylists,
@@ -1348,6 +1489,7 @@ export function useSettingsPageController({ showToast }: { showToast: (message: 
     playerDefaultSource,
     playerSpeed,
     playerSpeedOptions,
+    watchAutoplayOnLoad,
     playlistIcon,
     playlistName,
     playlistRules,
@@ -1355,6 +1497,7 @@ export function useSettingsPageController({ showToast }: { showToast: (message: 
     pluginSettings,
     pluginSettingsModalId,
     plugins,
+    pluginsLoaded,
     profilePermissions,
     removeExternal,
     removeExternalChannel,
@@ -1404,6 +1547,7 @@ export function useSettingsPageController({ showToast }: { showToast: (message: 
     setPlayerDefaultSource,
     setPlayerSpeed,
     setPlayerSpeedOptions,
+    setWatchAutoplayOnLoad,
     setPlaylistIcon,
     setPlaylistName,
     setPluginSettingsModalId,
@@ -1455,6 +1599,7 @@ export function useSettingsPageController({ showToast }: { showToast: (message: 
     changeShortsFeedMode,
     toggleTopChannels,
     changeWatchCommentsMode,
+    changeWatchCommentsLimit,
     toggleWatchRelated,
     unlockPin,
     unlockSettings,
@@ -1465,8 +1610,14 @@ export function useSettingsPageController({ showToast }: { showToast: (message: 
     updatePluginSetting,
     updatingChannelId,
     watchCommentsMode,
+    watchCommentsLimit,
     watchShowRelated,
     watchedStyle,
+    uiFont,
+    surfaceMaterial,
+    surfaceTint,
+    surfaceTintStrength,
+    seasonalTheme, seasonalParticles, seasonalLogo, seasonalHidden, seasonalSchedule,
     videoCardActions, changeVideoCardActions,
     videoCardActionConfig, changeVideoCardActionConfig,
     youtubeTitleLanguage,

@@ -112,9 +112,9 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
   const [language, setLanguageState] = useState<Language>(() => publicShare ? browserLanguage() : normalizeLanguage(localStorage.getItem(LANGUAGE_KEY)));
   const [timeZone, setTimeZoneState] = useState(DEFAULT_TIME_ZONE);
 
-  const loadAppSettings = useCallback(() => {
+  const loadAppSettings = useCallback((fresh = false) => {
     return api
-      .bootstrapSettings()
+      .bootstrapSettings({ fresh })
       .then(async (r) => {
         const next = normalizeLanguage(r.settings.language);
         await loadLocale(next);
@@ -154,7 +154,7 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     void loadAppSettings();
-    return subscribe("app-settings-changed", () => { void loadAppSettings(); });
+    return subscribe("app-settings-changed", () => { void loadAppSettings(true); });
   }, [loadAppSettings, publicShare]);
 
   useEffect(() => {
@@ -252,14 +252,15 @@ export function formatViewsCount(views: number | null, language: Language): stri
   return `${compactNumber(views, language)} ${localeFor(language).messages.views}`;
 }
 
-export function formatTimeAgo(iso: string | null, language: Language): string {
+export function formatTimeAgo(iso: string | null, language: Language, now = new Date()): string {
   if (!iso) return "";
-  const diffMs = Date.now() - parseAppTimestamp(iso).getTime();
+  const from = parseAppTimestamp(iso);
+  const diffMs = now.getTime() - from.getTime();
   if (!Number.isFinite(diffMs)) return "";
   if (Math.abs(diffMs) < 60_000) {
     return localeFor(language).messages.notificationJustNow.toLocaleLowerCase(LOCALE_TAGS[language]);
   }
-  const [value, unit] = timeAgoParts(parseAppTimestamp(iso), new Date());
+  const [value, unit] = timeAgoParts(from, now);
   return new Intl.RelativeTimeFormat(LOCALE_TAGS[language], { numeric: "always", style: "short" }).format(-value, unit);
 }
 

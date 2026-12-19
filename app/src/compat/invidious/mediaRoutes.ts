@@ -1,173 +1,155 @@
 import type { Context, Hono } from "hono";
-import { existsSync } from "node:fs";
-import { getDownload, listSubtitleFiles, srtToVtt } from "../../downloader";
-import { notePlayback } from "../../playbackActivity";
-import { knownSubtitleTracks, readSubtitleTrack } from "../../subtitleTracks";
+import { existsSync, statSync } from "node:fs";
+import { isChildUser } from "../../childTime";
+import { database } from "../../database";
+import { ytdlpStatus } from "../../downloadConfig";
+import { getDirectVideoResponse, getDownload, listSubtitleFiles, srtToVtt } from "../../downloader";
 import { log } from "../../logger";
-import { compatUserId } from "./context";
-import { cachedMedia, growingFileResponse, mimeFor, offeredHeight, offeredKind, partialFileResponse, pendingFetch, startFetch, streamingRangeResponse, type MediaKind } from "./mediaCache";
-import { localFileResponse, mediaSecret } from "./media";
-import { mediaTokenValid } from "./mediaToken";
+import { nativePlaybackAccess } from "../../nativePlayback";
+import { normalizeSubtitleLanguage, subtitleStreamForVideo } from "../../subtitleAvailability";
+import { fetchSubtitleUpstream, MAX_SUBTITLE_BYTES, proxySubtitleResponse } from "../../subtitleUpstream";
+import { validYouTubeVideoId } from "../../youtubeComments";
+import { captionPreferences } from "./captionLanguages";
+import { localFileResponse } from "./fileResponse";
+import { separateTrack, separateTrackResource } from "./separateTracks";
+import { servedDownload } from "./servedDownload";
+import { assembledResponse, probeLength } from "./progressiveStream";
+import { compatSigningSecret } from "./policy";
+import { claimedProfile, linkValid, mediaResource } from "./signedLinks";
+import { RELAY_HEIGHT } from "./videoDetail";
+import { cachedMedia, growingFileResponse, mimeFor, offeredHeight, pendingFetch, partialFileResponse, startFetch, type MediaKind } from "../../mediaRelay/cache";
+import { localFileResponse as cacheFileResponse } from "../../mediaRelay/file";
 
-async function tokenHolds(c: Context, resource: string, videoId: string): Promise<boolean> {
-  return mediaTokenValid(
-    await mediaSecret(),
-    resource,
-    videoId,
-    c.req.query("expires"),
-    c.req.query("signature"),
-  );
+const LANGUAGE_CODE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
+
+/** The link is the only credential here, so the profile it names must still exist and still be allowed this API. */
+async function profileStillAllowed(userId: number): Promise<boolean> {
+  return Boolean(await database.prepare("SELECT 1 FROM users WHERE id = ?").get(userId)) && !await isChildUser(userId);
 }
 
+async function verifiedLink(c: Context, resource: string, videoId: string): Promise<number | null> {
+  const userId = claimedProfile(c.req.query("u"));
+  if (userId === null) return null;
+  if (!linkValid(await compatSigningSecret(), resource, userId, videoId, c.req.query("expires"), c.req.query("signature"))) return null;
+  return await profileStillAllowed(userId) ? userId : null;
+}
+
+/** Our disk cache, after the relay: a cached file, or the one a fetch is writing as it arrives. */
+async function diskCacheResponse(
+  userId: number,
+  videoId: string,
+  height: number,
+  range: string | null,
+  headOnly: boolean,
+  signal: AbortSignal,
+  kind: MediaKind = "muxed",
+): Promise<Response | null> {
+  const kept = cachedMedia(videoId, kind, height);
+  if (kept) {
+    const response = cacheFileResponse(kept, range ?? undefined, mimeFor(kind, kept));
+    if (!response) return null;
+    return headOnly ? new Response(null, { status: response.status, headers: response.headers }) : response;
+  }
+  // A probe is not worth a yt-dlp run; the player's next request starts it.
+  if (headOnly) return null;
+  const arriving = pendingFetch(videoId, kind, height) ?? startFetch(userId, videoId, kind, height);
+  if (!arriving) return null;
+  return range ? await partialFileResponse(arriving, range, signal, kind) : await growingFileResponse(arriving, kind);
+}
+
+const expiredLink = (c: Context) => c.json({ error: "expired or invalid link" }, 403);
+
 /**
- * The bytes themselves.
- *
- * Both routes here are reached by a media player rather than by the client
- * that asked for the document naming them, so neither can rely on a session:
- * the link's own signature is the whole of the authorisation, and it says only
- * which video, which kind of resource, and until when.
+ * The bytes themselves. Both routes are reached by a media player that carries
+ * no credentials, so the link's signature is the whole authorisation: it names
+ * the profile, the video, the kind of resource and the hour it expires.
  */
 export function registerMediaRoutes(app: Hono): void {
-  app.get("/api/v1/media/:id", async (c) => {
+  app.on(["GET", "HEAD"], "/api/v1/media/:id", async (c) => {
     const videoId = c.req.param("id");
-    const height = offeredHeight(c.req.query("height"));
-    const kind = offeredKind(c.req.query("kind"));
-    if (!await tokenHolds(c, `media:${kind}:${height}`, videoId)) return c.json({ error: "expired or invalid link" }, 403);
-    const userId = await compatUserId();
+    if (!validYouTubeVideoId(videoId)) return c.json({ error: "not found" }, 404);
+    // A link naming a lower quality is signed with it; the relay carries one stream, so only the cache can answer that one.
+    const asked = c.req.query("height") === undefined ? null : offeredHeight(c.req.query("height"));
+    // A picture without sound, or the sound alone: only the cache holds those.
+    const track = separateTrack((name) => c.req.query(name));
+    const userId = await verifiedLink(c, track ? separateTrackResource(track) : mediaResource(asked), videoId);
+    if (userId === null) return expiredLink(c);
+    const cacheOnly = asked !== null || track !== null;
+    const headOnly = c.req.method === "HEAD";
+    const range = c.req.header("range") ?? null;
 
-    return answerMedia(c, userId, videoId, kind, height);
+    const access = await nativePlaybackAccess(userId, videoId);
+    if ("error" in access) return c.json({ error: access.error }, access.status);
+
+    // A kept copy answers immediately, at the quality that was chosen, without asking YouTube for anything.
+    // Only in a form the client was told about (H.264/AAC); until that exists the relay below answers.
+    const kept = await servedDownload(userId, videoId);
+    if (kept && !cacheOnly) {
+      const response = localFileResponse(kept.path, range, headOnly);
+      if (response) return response;
+    }
+
+    const { video } = access;
+    if (video.members_only || video.is_private || video.is_unavailable || ["live", "upcoming"].includes(video.live_status)) {
+      return c.json({ error: "stream unavailable" }, 409);
+    }
+    if (!await ytdlpStatus()) return c.json({ error: "yt-dlp unavailable" }, 503);
+
+    const signal = c.req.raw.signal;
+    const fetchRange = (wanted: string) => getDirectVideoResponse(userId, videoId, wanted, signal);
+    if (!cacheOnly) {
+      if (headOnly) {
+        const total = await probeLength(fetchRange);
+        if (total !== null) {
+          return new Response(null, { headers: { "Content-Type": "video/mp4", "Content-Length": String(total), "Accept-Ranges": "bytes", "Cache-Control": "private, no-store" } });
+        }
+      } else {
+        const response = range ? await fetchRange(range) : await assembledResponse(fetchRange, signal);
+        if (response) return response;
+      }
+      if (signal.aborted) return new Response(null, { status: 499 });
+    }
+    // The relay was refused (YouTube answers some videos 403 to an address another process resolved): the file yt-dlp fetches itself.
+    const fallback = await diskCacheResponse(userId, videoId, track?.height ?? asked ?? RELAY_HEIGHT, range, headOnly, signal, track?.kind);
+    if (fallback) return fallback;
+    if (signal.aborted) return new Response(null, { status: 499 });
+    log.warn("invidious.media_unavailable", { videoId, userId, range, height: asked });
+    return c.json({ error: "stream unavailable" }, 502);
   });
 
   const captions = async (c: Context) => {
     const videoId = c.req.param("id") ?? "";
     const language = c.req.query("lang") ?? "";
-    if (!videoId) return c.json({ error: "not found" }, 404);
-    if (!await tokenHolds(c, `caption:${language}`, videoId)) return c.json({ error: "expired or invalid link" }, 403);
-    const userId = await compatUserId();
+    if (!validYouTubeVideoId(videoId) || !LANGUAGE_CODE.test(language)) return c.json({ error: "not found" }, 404);
+    const userId = await verifiedLink(c, `caption:${language}`, videoId);
+    if (userId === null) return expiredLink(c);
 
-    const file = (await listSubtitleFiles(videoId)).find((subtitle) => subtitle.lang === language);
-    if (file && existsSync(file.path)) {
-      const text = await Bun.file(file.path).text();
-      return vtt(file.ext === "srt" ? srtToVtt(text) : text);
+    if (await getDownload(userId, videoId)) {
+      const file = (await listSubtitleFiles(videoId)).find((subtitle) => normalizeSubtitleLanguage(subtitle.lang) === language);
+      if (file && existsSync(file.path) && statSync(file.path).size <= MAX_SUBTITLE_BYTES) {
+        const text = await Bun.file(file.path).text();
+        return vtt(file.ext === "srt" ? srtToVtt(text) : text);
+      }
     }
-    /*
-     * A video with several audio tracks has one caption track per track, all
-     * in the asked-for language, so they are tried in turn until one answers.
-     */
-    for (const track of knownSubtitleTracks(userId, videoId).filter((t) => t.lang === language)) {
-      const streamed = await readSubtitleTrack(track, c.req.raw.signal);
-      if (streamed) return vtt(streamed);
-      if (c.req.raw.signal.aborted) break;
+    try {
+      const url = await subtitleStreamForVideo(userId, videoId, language, captionPreferences(userId));
+      if (!url) return c.json({ error: "not found" }, 404);
+      const upstream = await fetchSubtitleUpstream(fetch, url, { signal: c.req.raw.signal });
+      const proxied = upstream && proxySubtitleResponse(upstream);
+      if (!proxied) {
+        await upstream?.body?.cancel().catch(() => {});
+        return c.json({ error: "subtitle unavailable" }, 502);
+      }
+      return proxied;
+    } catch {
+      return c.json({ error: "subtitle unavailable" }, 502);
     }
-    return c.json({ error: "not found" }, 404);
   };
-
   app.get("/api/v1/captions/:id", captions);
-  /*
-   * Yattee builds its caption request by prefixing the path with `/companion`,
-   * matching how current Invidious deployments split that service out. We are
-   * one process, so the same handler answers on both paths.
-   */
+  // Yattee prefixes caption paths with `/companion`, matching split Invidious deployments; one process answers both.
   app.get("/companion/api/v1/captions/:id", captions);
 }
 
-/**
- * Serve one video's bytes from this server: a finished download, a kept copy,
- * or a yt-dlp fetch served as it arrives. Shared by the Invidious media links
- * and the native apps' relay tickets (see nativePlaybackRoutes), which are two
- * ways of proving who may ask, in front of the same answer.
- */
-export async function answerMedia(c: Context, userId: number, videoId: string, kind: MediaKind, height: number, options: { bounded?: boolean; quiet?: boolean } = {}): Promise<Response> {
-  const bounded = options.bounded ?? true;
-  const askedAt = Date.now();
-  // Somebody is watching: the background passes stand aside until they stop.
-  notePlayback();
-  /*
-   * Every path says how long it took and which copy answered — the ones that
-   * cost nothing included. Served from a kept file, this route used to log
-   * nothing at all, so a quiet log meant either the fastest path or no
-   * request, and reading it required knowing which silences were good ones.
-   */
-  const answered = (by: string, response: Response) => {
-    // An HLS player asks once per segment: hundreds of these a video.
-    if (options.quiet) return response;
-    log.info("invidious.media_answered", {
-      videoId, kind, height, by, ms: Date.now() - askedAt,
-      // What was asked for and what went back. Without these a kept copy
-      // answered "cached, 0 ms" and said nothing about the hundred megabytes
-      // it had just promised to push down one socket.
-      asked: c.req.header("range") ?? null,
-      sent: response.headers.get("content-range") ?? response.headers.get("content-length"),
-    });
-    return response;
-  };
-
-  /*
-   * A kept copy answers immediately, at the quality that was chosen, without
-   * asking YouTube for anything — but only for the muxed file it is. A client
-   * asking for a separate track wants that track, not a file with both.
-   */
-  const download = kind === "muxed" ? await getDownload(userId, videoId) : null;
-  if (download?.status === "done" && download.path) {
-    const response = localFileResponse(download.path, c.req.header("range"), undefined, bounded);
-    if (response) return answered("downloaded", response);
-  }
-
-  // Fetched for an earlier play, or by the warm when the video was opened.
-  const kept = cachedMedia(videoId, kind, height);
-  if (kept) {
-    const response = localFileResponse(kept, c.req.header("range"), mimeFor(kind, kept), bounded);
-    if (response) return answered("cached", response);
-  }
-
-  const range = c.req.header("range");
-
-  /*
-   * One source for the whole of a video, and it is this server's own file.
-   *
-   * There used to be a second: the address YouTube would have served, raced
-   * against the fetch so that a working one answered first. It served the
-   * profile's progressive stream — one stream, whatever the link asked for —
-   * so a client playing the 1080p track got a few megabytes of the muxed
-   * file before the fetch took over, and a client playing the separate audio
-   * track got video. Two files under one address. It plays for a while and
-   * stops in the middle, nothing is logged at either end, and the second
-   * attempt is perfect because by then the file is cached and every byte
-   * comes from it.
-   *
-   * A shortcut that has to be right about which file it is serving, and is
-   * not, is not a shortcut. The fetch answers in about a second, and it
-   * answers with the track that was asked for.
-   */
-  const arriving = pendingFetch(videoId, kind, height) ?? startFetch(userId, videoId, kind, height);
-  if (arriving) {
-    /*
-     * No range at all means the whole file, and that is a downloader.
-     *
-     * A player asks in ranges and comes back for more, so it is served as
-     * the file arrives. A downloader issues one plain GET and expects one
-     * complete body — answered with a partial one it saves a truncated file
-     * or calls the download failed, which is what a client reported.
-     */
-    if (!range) return answered("streamed-file", await growingFileResponse(arriving, kind));
-    if (!bounded) return answered("streamed-range", await streamingRangeResponse(arriving, range, kind));
-    const served = await partialFileResponse(arriving, range, c.req.raw.signal, kind);
-    if (served) return answered("fetch", served);
-  }
-  /*
-   * Nothing came back, and the two reasons for that are not the same event.
-   * A native player opens connections it abandons a moment later — probing
-   * the file, then reopening at the byte it actually wants — and answering a
-   * request nobody is listening to with a 502 logged as a failure buries the
-   * real refusals among them.
-   */
-  if (c.req.raw.signal.aborted) return new Response(null, { status: 499 });
-  log.warn("invidious.media_unavailable", { videoId, kind, height, range: range ?? null, downloaded: Boolean(download?.path) });
-  return c.json({ error: "video unavailable" }, 502);
-}
-
 function vtt(text: string): Response {
-  return new Response(text, {
-    headers: { "Content-Type": "text/vtt; charset=utf-8", "Cache-Control": "no-store" },
-  });
+  return new Response(text, { headers: { "Content-Type": "text/vtt; charset=utf-8", "Cache-Control": "private, no-store" } });
 }

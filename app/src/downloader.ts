@@ -3,7 +3,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { database, databaseConfig } from "./database";
 import { potArgsFor } from "./ytdlpPotProvider";
 import { DB_PATH, getSetting, setSetting } from "./db";
-import { downloadCookieAttempts, downloadFormat, renderDownloadOutputTemplate } from "./downloadStrategy";
+import { downloadCookieAttempts, downloadFormat, isAnonymousAddressRefusal, recordDownloadAttempt, renderDownloadOutputTemplate } from "./downloadStrategy";
 import { callerWasRefused, cookieAttemptMemory } from "./cookieAttemptOrder";
 import { videoInfoRefusalQuiet } from "./youtubeRefusalQuiet";
 import { log } from "./logger";
@@ -14,7 +14,7 @@ import { createDownloadStreaming } from "./downloadStreaming";
 import { directVideoStreaming } from "./directVideoStreaming";
 import { autoDownloadFollowerExistsSql } from "./downloadEligibility";
 import { automaticDownloadCandidates, migrateLegacyDownloadAutomation } from "./downloadRules";
-import { enqueueScheduledDownloadsForUser } from "./scheduledDownloads";
+import { enqueueScheduledDownloadsForUser, scheduledDownloadsActive } from "./scheduledDownloads";
 import { shouldAutoDownloadVideo } from "./downloadContentPolicy";
 import {
   DOWNLOADS_DIR,
@@ -210,11 +210,10 @@ export async function listSubtitleFiles(videoId: string): Promise<SubtitleFile[]
 }
 
 /**
- * On-demand subtitle fetch for one language (viewer picked a language that
- * wasn't downloaded with the video). --skip-download makes this a quick,
- * metadata-only yt-dlp run writing next to the existing file.
+ * Fetch updated subtitles without redownloading video media. --skip-download
+ * writes newly available manual/automatic sidecars next to the existing file.
  */
-async function fetchSubtitleSidecars(userId: number, videoId: string, langs: string, options: SubtitleFetchOptions): Promise<{ ok: boolean; rateLimited: boolean }> {
+export async function fetchSubtitleSidecars(userId: number, videoId: string, langs: string, options: SubtitleFetchOptions): Promise<{ ok: boolean; rateLimited: boolean }> {
   const base = await outputBaseFor(videoId) ?? videoId;
   mkdirSync(dirname(join(DOWNLOADS_DIR, base)), { recursive: true });
   const args = [
@@ -426,9 +425,16 @@ export async function prioritizeDownload(userId: number, videoId: string): Promi
 
 // Removal keeps a 'deleted' tombstone row so the auto policies never bring the
 // video back — from the user's perspective it was rejected, not merely purged.
-export async function removeDownload(userId: number, videoId: string) {
+export async function removeDownload(userId: number, videoId: string, options: { withdrawQueue?: boolean } = {}) {
+  // Withdraw the request only when the scheduled tick would otherwise download
+  // it again; with scheduled downloads off the user's schedule is worth keeping.
+  const withdrawQueue = options.withdrawQueue === true && await scheduledDownloadsActive(userId);
   const result = await database.transaction(async () => {
     await database.prepare("DELETE FROM download_owners WHERE user_id=? AND video_id=?").run(userId, videoId);
+    // Only the explicit Remove route withdraws the request: a still-queued video
+    // would make the scheduled tick download it again. Cancel-all, profile
+    // deletion and retention leave the user's queue alone.
+    if (withdrawQueue) await database.prepare("UPDATE user_videos SET status='inbox', bucket=NULL, queued_at=NULL, show_from=NULL WHERE user_id=? AND video_id=? AND status='queued'").run(userId, videoId);
     const remaining = await database.prepare("SELECT user_id FROM download_owners WHERE video_id=? ORDER BY created_at,user_id LIMIT 1").get<{ user_id: number }>(videoId);
     if (remaining) {
       await database.prepare("UPDATE downloads SET requested_by_user_id=? WHERE video_id=? AND requested_by_user_id=?").run(remaining.user_id, videoId, userId);

@@ -56,18 +56,18 @@ export default function ProfileMenu({ isAdmin, isChildProfile, profilePermission
   const [enhanceEnabled, setEnhanceEnabled] = useState(true);
   const [enhanceReplaceControls, setEnhanceReplaceControls] = useState(true);
 
-  const load = useCallback(() => {
+  const load = useCallback((fresh = false) => {
     api.profiles().then((r) => setProfiles(r.profiles)).catch(() => {});
-    api.authStatus().then(setAuth).catch(() => {});
+    api.authStatus({ fresh }).then(setAuth).catch(() => {});
     api.childLock().then((r) => setChildLockEnabled(r.child_lock.enabled)).catch(() => {});
-    api.settings().then((r) => {
+    api.settings({ fresh }).then((r) => {
       setCardSize(parseVideoCardSize(r.settings.grid_size));
       setEnhanceEnabled(r.settings.enhance_enabled !== "0");
       setEnhanceReplaceControls(r.settings.enhance_replace_controls !== "0");
     }).catch(() => {});
   }, []);
-  useEffect(load, [load]);
-  useEffect(() => subscribe("profiles-changed", load), [load]);
+  useEffect(() => load(), [load]);
+  useEffect(() => subscribe("profiles-changed", () => load(true)), [load]);
 
   const active = profiles.find((p) => p.active) ?? profiles[0];
   // Until auth status is known, expose only the active profile. This avoids a
@@ -93,7 +93,7 @@ export default function ProfileMenu({ isAdmin, isChildProfile, profilePermission
       setChildLockPin("");
       // Repeated failures may have locked the child profile — reload so the
       // lock screen takes over right away instead of on the next poll.
-      api.childStatus().then((s) => { if (s.locked) window.location.reload(); }).catch(() => {});
+      api.childStatus({ fresh: true }).then((s) => { if (s.locked) window.location.reload(); }).catch(() => {});
     }
   };
 
@@ -283,8 +283,8 @@ export default function ProfileMenu({ isAdmin, isChildProfile, profilePermission
 
       {reloginFor && createPortal(
         <div className="profile-pin-backdrop" onClick={() => setReloginFor(null)}>
-          <div className="profile-pin-modal" onClick={(e) => e.stopPropagation()}>
-            <button type="button" className="profile-pin-close" aria-label={t("close")} onClick={() => setReloginFor(null)}>
+          <div className="profile-pin-modal" role="dialog" aria-modal="true" aria-label={t("switchNeedsLogoutTitle")} onClick={(e) => e.stopPropagation()}>
+            <button type="button" className="profile-pin-close" data-remote-close aria-label={t("close")} onClick={() => setReloginFor(null)}>
               <X size={18} />
             </button>
             <ProfileAvatar profile={reloginFor} size={56} />
@@ -302,8 +302,8 @@ export default function ProfileMenu({ isAdmin, isChildProfile, profilePermission
           backdrop-filter containing block (otherwise it clips to the topbar). */}
       {pinFor && createPortal(
         <div className="profile-pin-backdrop" onClick={() => setPinFor(null)}>
-          <form className="profile-pin-modal" onClick={(e) => e.stopPropagation()} onSubmit={submitPin}>
-            <button type="button" className="profile-pin-close" aria-label={t("close")} onClick={() => setPinFor(null)}>
+          <form className="profile-pin-modal" role="dialog" aria-modal="true" aria-label={pinFor.name} onClick={(e) => e.stopPropagation()} onSubmit={submitPin}>
+            <button type="button" className="profile-pin-close" data-remote-close aria-label={t("close")} onClick={() => setPinFor(null)}>
               <X size={18} />
             </button>
             <ProfileAvatar profile={pinFor} size={56} />

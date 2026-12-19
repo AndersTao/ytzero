@@ -104,6 +104,7 @@ export function parseYtdlpVideoInfo(videoId: string, serialized: string): VideoI
   return {
     videoId: typeof raw.id === "string" && raw.id ? raw.id : videoId,
     title: typeof raw.title === "string" ? raw.title : "",
+    uploaderTitle: typeof raw.title === "string" ? raw.title : "",
     channelId: typeof raw.channel_id === "string"
       ? raw.channel_id
       : typeof raw.uploader_id === "string" && raw.uploader_id.startsWith("UC") ? raw.uploader_id : "",
@@ -118,10 +119,10 @@ export function parseYtdlpVideoInfo(videoId: string, serialized: string): VideoI
     liveStatus: ytdlpLiveStatus(raw),
     // yt-dlp answers about the video, not about the embed. Unknown stays
     // unknown rather than being read as a refusal.
-    playableInEmbed: null,
     // yt-dlp's own word for a video kept for the channel's paying members.
     membersOnly: raw.availability === "subscriber_only",
     scheduledStart: null,
+    embeddable: null,
   };
 }
 

@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { configureLibraryLanguageProvider, libraryLanguage } from "./libraryLanguage";
 import { panelLanguage } from "./relatedVideoText";
 import { database } from "./database";
+import { canDelegateProfileAdmins } from "./adminAuthority";
 import { getSetting, getUserSetting, GLOBAL_SETTING_KEYS } from "./db";
 import { parseOpml, parseTakeoutCsv } from "./youtube";
 import { getCachedImage } from "./imgcache";
@@ -25,6 +26,7 @@ import { authenticateBearerRequest, authSessionToken, isAuthFreePath, revalidate
 import { registerSystemRoutes } from "./routes/systemRoutes";
 import { registerNotificationRoutes } from "./routes/notificationRoutes";
 import { registerPublicShareManagementRoutes } from "./routes/publicShareManagementRoutes";
+import { registerInvidiousAccessRoutes } from "./compat/invidious/accessRoutes";
 import { registerSocialRoutes } from "./routes/socialRoutes";
 import { registerSocialWatchPartyRoutes } from "./routes/socialWatchPartyRoutes";
 import { registerTagRoutes } from "./routes/tagRoutes";
@@ -45,12 +47,12 @@ import { registerLibraryRoutes } from "./routes/libraryRoutes";
 import { registerChildRoutes } from "./routes/childRoutes";
 import { registerInsightRoutes } from "./routes/insightRoutes";
 import { registerDailymotionRoutes } from "./routes/dailymotionRoutes";
-import { registerInvidiousAccessRoutes } from "./compat/invidious/accessRoutes";
 import { registerSkipSegmentRoutes } from "./routes/skipSegmentRoutes";
 import { registerDownloadRoutes } from "./routes/downloadRoutes";
 import { migrateDownloadsFromPlugin, profileDownloadsEnabled } from "./downloadConfig";
 import { registerChannelPlaylistRoutes } from "./routes/channelPlaylistRoutes";
 import { playlistChannelSyncIsDisabled, registerChannelRoutes } from "./routes/channelRoutes";
+import { registerLocalChannelRoutes } from "./routes/localChannelRoutes";
 import { registerVideoActionRoutes } from "./routes/videoActionRoutes";
 import { registerPlaybackRoutes } from "./routes/playbackRoutes";
 import { registerNativePlaybackRoutes } from "./routes/nativePlaybackRoutes";
@@ -282,13 +284,6 @@ function canSwitchProfiles(): boolean {
   return false;
 }
 
-/** Delegation is safe only when authentication binds a request to one profile. */
-function canDelegateProfileAdmins(): boolean {
-  const method = authMethod();
-  if (method === "per_profile" || method === "proxy_header") return true;
-  return method === "oidc" && (getSetting("auth_oidc_mode") || "mapped") === "mapped";
-}
-
 function hideOtherProfilesInPicker(): boolean {
   const method = authMethod();
   return method !== "none" && method !== "shared" && getSetting("auth_hide_other_profiles") === "1";
@@ -334,6 +329,7 @@ const attachTags = (userId: number, videos: VideoRow[]) => attachVideoTags(userI
 
 registerBackupRoutes(api, { isAdmin, currentUserId });
 registerPublicShareManagementRoutes(api, { isAdmin, currentUserId });
+registerInvidiousAccessRoutes(api, { isAdmin, currentUserId });
 
 registerFeedRoutes(api, { currentUserId, attachTags });
 registerFeedBuilderRoutes(api, { currentUserId, attachTags });
@@ -354,7 +350,6 @@ registerSocialWatchPartyRoutes(api, {
 });
 registerDownloadRoutes(api, { currentUserId, isAdmin });
 registerDailymotionRoutes(api, { currentUserId });
-registerInvidiousAccessRoutes(api, currentUserId);
 registerSkipSegmentRoutes(api, currentUserId);
 
 registerVideoRoutes(api, { currentUserId, isAdmin, attachTags });
@@ -369,6 +364,7 @@ registerBookmarkRoutes(api, { currentUserId, attachTags });
 registerSavedForLaterRoutes(api, { currentUserId, attachTags });
 
 registerChannelRoutes(api, { currentUserId, isAdmin, hasChildLockSession, attachTags, attachWatchedState });
+registerLocalChannelRoutes(api, { currentUserId, isAdmin });
 
 registerChannelPlaylistRoutes(api, { currentUserId, attachTags, playlistChannelSyncIsDisabled });
 

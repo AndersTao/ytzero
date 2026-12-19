@@ -4,11 +4,11 @@ import { log } from "../logger";
 import { MEDIA_TICKET_TTL_MS, mediaTicketPath } from "../mediaTickets";
 import { mediaTickets, nativePlaybackAccess, nativePlaybackSource } from "../nativePlayback";
 import { ytdlpStatus } from "../downloader";
-import { answerMedia } from "../compat/invidious/mediaRoutes";
-import { BEST_HEIGHT, cacheableVideoId } from "../compat/invidious/mediaCache";
+import { answerMedia } from "../mediaRelay/answer";
+import { BEST_HEIGHT, cacheableVideoId } from "../mediaRelay/cache";
 import { RELAY_HLS_HEIGHT, relayHlsPlaylist, relayHlsReadiness, relayHlsTailResponse } from "../relayHls";
 import { offlineCopy, offlineCopyPath, offlineHeight } from "../offlineCopy";
-import { localFileResponse } from "../compat/invidious/media";
+import { localFileResponse } from "../mediaRelay/file";
 import { membersOnlySeenRecently } from "../videoGoneOnPlayback";
 
 type Environment = { Variables: { userId: number; sessionAdmin?: boolean; profileAdmin?: boolean } };

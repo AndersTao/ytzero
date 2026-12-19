@@ -111,6 +111,7 @@ export async function setPluginEnabled(id: string, enabled: boolean, options: { 
 }
 function settingDefs(pluginId: string): PluginSettingSource[] {
   if (pluginId === "discovery") return DISCOVERY_SETTINGS;
+  if (pluginId === "search-suggest") return SEARCH_SUGGEST_SETTINGS;
   if (pluginId === "social") return SOCIAL_SETTINGS;
   if (pluginId === "tubearchivist") return TUBE_ARCHIVIST_SETTINGS;
   if (pluginId === "notifications") return NOTIFICATION_PROVIDER_SETTINGS;
@@ -329,13 +330,18 @@ export const PLUGIN_BACKUP_ADAPTERS: readonly PortablePluginBackupAdapter[] = [
     scope: "profile",
     schemaVersion: 1,
     async export(userId) {
+      // The archive speaks the names every instance reads (`language`, `limit`), whatever this one stores them under.
       const settings = (await getPluginSettings(userId, "search-suggest")).settings;
-      return { settings: Object.fromEntries(Object.entries(settings).filter(([key]) => ["suggestion_language", "suggestion_limit"].includes(key))) };
+      return { settings: { language: settings.suggestion_language, limit: settings.suggestion_limit } };
     },
     async restore(userId, value) {
-      const input = value && typeof value === "object" ? value as any : {};
-      const settings = Object.fromEntries(Object.entries(input.settings ?? {}).filter(([key]) => ["suggestion_language", "suggestion_limit"].includes(key)));
-      await setPluginSettings(userId, "search-suggest", settings);
+      const input = value && typeof value === "object" ? value as { settings?: Record<string, unknown> } : {};
+      const saved = input.settings ?? {};
+      // Older archives of this fork wrote the stored names; both are read.
+      await setPluginSettings(userId, "search-suggest", {
+        suggestion_language: saved.language ?? saved.suggestion_language,
+        suggestion_limit: saved.limit ?? saved.suggestion_limit,
+      });
     },
   },
   {

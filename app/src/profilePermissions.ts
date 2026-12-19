@@ -33,24 +33,24 @@ export function isProfilePermissionArea(value: unknown): value is ProfilePermiss
 // Every per-profile Settings key has an explicit capability.  This is kept
 // exhaustive by profilePermissions.test.ts.
 export const SETTING_PERMISSION_AREAS: Readonly<Record<string, ProfilePermissionArea>> = {
-  language: "appearance", youtube_title_language: "appearance", grid_size: "appearance", watched_style: "appearance",
+  language: "appearance", youtube_title_language: "appearance", grid_size: "appearance", watched_style: "appearance", ui_font: "appearance", surface_material: "appearance", surface_tint: "appearance", surface_tint_strength: "appearance", seasonal_theme: "appearance", seasonal_particles: "appearance", seasonal_logo: "appearance", seasonal_theme_hidden: "appearance", seasonal_theme_schedule: "appearance",
   show_shorts: "feed", feed_max_age_value: "feed", feed_max_age_unit: "feed", keep_watched_in_feed: "feed", main_show_saved_for_later: "feed",
   hide_live_from_feed: "feed", channel_posts_tab: "feed", channel_open_sync: "feed",
   hide_members_only_from_feed: "feed", hide_members_only_on_channel: "feed",
-  feed_sort: "feed",
+  feed_sort: "feed", feed_day_dividers: "feed", scheduled_progress_placement: "feed",
   shorts_tab: "navigation", show_top_channels: "navigation", sidebar_nav: "navigation",
   // This only controls visibility of the profile's own monitoring shortcut.
   child_watching_monitor_enabled: "navigation",
   player_hl: "playback", player_cc: "playback", player_cc_lang: "playback",
   player_sub_size: "playback", player_sub_color: "playback", player_sub_bg: "playback",
-  player_quality: "playback", player_default_source: "playback", player_speed: "playback", player_speed_options: "playback", keyboard_seek_seconds: "playback",
+  player_quality: "playback", player_default_source: "playback", player_speed: "playback", player_speed_options: "playback", watch_autoplay_on_load: "playback", keyboard_seek_seconds: "playback",
   keyboard_shortcuts: "playback", enhance_enabled: "playback",
   enhance_replace_controls: "playback", enhance_frame_fps: "playback",
   player_screenshot_format: "playback", player_screenshot_quality: "playback",
   player_screenshot_filename: "playback", auto_fullscreen_landscape: "playback",
   video_card_actions: "playback", video_card_preview: "playback",
   video_card_action_buttons: "playback", video_card_swipe_devices: "playback",
-  watch_show_related: "playback", watch_show_comments: "playback",
+  watch_show_related: "playback", watch_show_comments: "playback", watch_comments_limit: "playback",
   sponsorblock_enabled: "playback", sponsorblock_categories: "playback",
   dearrow_titles_enabled: "playback", dearrow_thumbnails_enabled: "playback",
   feed_autoplay_enabled: "playback", feed_autoplay_behavior: "playback",

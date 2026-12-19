@@ -17,12 +17,14 @@ import { panelLanguage } from "../relatedVideoText";
 import { readRelatedVideos, saveRelatedVideos } from "../relatedVideoStore";
 import { fetchRelatedVideos, type RelatedSource } from "../relatedVideoFetch";
 import { registerVideoCommentRoutes } from "./videoCommentRoutes";
+import { registerLiveChatRoutes } from "./liveChatRoutes";
 import { importExternalVideoInfo, type VideoInfoImportResult } from "../externalVideoInfoImport";
 import { refreshExternalWatchVideo } from "../externalVideoRefresh";
 import type { AudioSource } from "../audioSourceResolver";
 import { isYouTubeRefusalError, youtubeRefusalGate } from "../youtubeRateLimit";
 import { AsyncTtlCache } from "../asyncTtlCache";
 import { resolveYouTubeLanguage } from "../youtubeRequestLanguage";
+import { isLocalChannelId } from "../localChannels";
 
 type ApiEnvironment = { Variables: { userId: number; sessionAdmin?: boolean; profileAdmin?: boolean } };
 type Api = Hono<ApiEnvironment>;
@@ -118,12 +120,10 @@ api.post("/discovery/recommendations/:id/dismiss", async (c) => {
 api.get("/live", async (c) => {
   const uid = currentUserId(c);
   if (childHidesLive(uid)) return c.json({ videos: [] });
+  // The subquery pins the scan to the handful of live/upcoming rows (idx_videos_live_status);
+  // filtering v.live_status directly let the planner walk every followed channel's uploads.
   const rows = await database
-    // Dismissing a video is how somebody says they are not going to watch it,
-    // and every other list honours that. This one did not, so a stream put
-    // aside stayed on the page it was put aside from — for good, because a
-    // scheduled stream that never starts is never anything but upcoming.
-    .prepare(`${videoSelect(uid)} WHERE v.live_status IN ('live','upcoming') AND COALESCE(uv.status, 'inbox') != 'archived' AND ${followedExists(uid)} AND NOT ${channelLiveHiddenSql(uid)} ORDER BY v.live_status = 'live' DESC, v.published_at DESC`)
+    .prepare(`${videoSelect(uid)} WHERE v.video_id IN (SELECT lv.video_id FROM videos lv WHERE lv.live_status IN ('live','upcoming')) AND COALESCE(uv.status, 'inbox') = 'inbox' AND v.is_private = 0 AND v.is_unavailable = 0 AND ${followedExists(uid)} AND NOT ${channelLiveHiddenSql(uid)} ORDER BY v.live_status = 'live' DESC, v.published_at DESC, v.video_id DESC`)
     .all() as VideoRow[];
   return c.json({ videos: await attachTags(uid, rows) });
 });
@@ -134,7 +134,7 @@ api.get("/channels/:id/live", async (c) => {
   const uid = currentUserId(c);
   if (childHidesLive(uid)) return c.json({ videos: [] });
   const rows = await database
-    .prepare(`${videoSelect(uid)} WHERE v.channel_id = ? AND v.live_status = 'live' ORDER BY COALESCE(v.published_at, v.created_at) DESC`)
+    .prepare(`${videoSelect(uid)} WHERE v.channel_id = ? AND v.live_status = 'live' AND COALESCE(uv.status, 'inbox') = 'inbox' AND v.is_private = 0 AND v.is_unavailable = 0 ORDER BY COALESCE(v.published_at, v.created_at) DESC`)
     .all(c.req.param("id")) as VideoRow[];
   return c.json({ videos: await attachTags(uid, rows) });
 });
@@ -142,10 +142,7 @@ api.get("/channels/:id/live", async (c) => {
 api.get("/watchlist", async (c) => {
   const uid = currentUserId(c);
   const rows = await database
-    // Scheduled to be watched, so the same rule applies: a video nobody can
-    // open is not offered. Left out, a deleted upload sits in Scheduled with a
-    // day against it and fails when its turn comes.
-    .prepare(`${videoSelect(uid)} WHERE uv.status = 'queued' AND COALESCE(v.is_unavailable, 0) = 0 AND COALESCE(v.is_private, 0) = 0 AND ${shortsUiVisibilitySql(uid)} ORDER BY uv.queued_at DESC`)
+    .prepare(`${videoSelect(uid)} WHERE uv.status = 'queued' AND COALESCE(uv.watched, 0) = 0 AND v.is_private = 0 AND v.is_unavailable = 0 AND ${shortsUiVisibilitySql(uid)} ORDER BY uv.queued_at DESC`)
     .all() as VideoRow[];
   return c.json({ videos: await attachTags(uid, rows) });
 });
@@ -191,42 +188,39 @@ api.delete("/external", async (c) => {
   return c.json({ deleted: res.changes });
 });
 
-// Remove a single external video, then drop its channel if now empty + external.
+// Refuse removal when any profile has deliberately kept this video. Keep the
+// membership checks and delete in one transaction so a concurrent save cannot
+// be silently cascaded away.
 api.delete("/external/:id", async (c) => {
   if (!isAdmin(c)) return c.json({ error: "admin only" }, 403);
   const id = c.req.param("id");
-  if (await database.prepare("SELECT 1 FROM social_posts WHERE video_id=? LIMIT 1").get(id)) {
-    return c.json({ error: "video is shared in Social", code: "social_video_in_use" }, 409);
-  }
-  /*
-   * The same things "clear all" refuses to take are refused here.
-   *
-   * A temporary video is a row nobody asked to keep — until somebody files it
-   * in a playlist, queues it or likes it, and then it is theirs. Deleting it
-   * takes the playlist entry with it, silently, because that entry is a
-   * foreign key on this row: the playlist stays and empties. Removing them one
-   * at a time did that; removing them all never did, and the button that
-   * clears a channel's temporary videos is a loop over this route.
-   */
-  if (await database.prepare("SELECT 1 FROM user_playlist_videos WHERE video_id=? LIMIT 1").get(id)) {
-    return c.json({ error: "video is in a playlist", code: "playlist_video_in_use" }, 409);
-  }
-  if (await database.prepare("SELECT 1 FROM user_videos WHERE video_id=? AND (status = 'queued' OR liked = 1) LIMIT 1").get(id)) {
-    return c.json({ error: "video is saved by a profile", code: "saved_video_in_use" }, 409);
-  }
-  const res = await database.prepare(`
-    DELETE FROM videos
-    WHERE video_id = ?
-      AND channel_id IN (SELECT channel_id FROM channels WHERE external = 1)
-  `).run(id);
-  await database.prepare(`
-    DELETE FROM channels
-    WHERE external = 1 AND channel_id NOT IN (SELECT DISTINCT channel_id FROM videos)
-  `).run();
-  return c.json({ deleted: res.changes });
+  const result = await database.transaction(async () => {
+    const lock = database.engine === "postgres" ? " FOR UPDATE" : "";
+    if (!await database.prepare(`SELECT 1 FROM videos WHERE video_id=? AND channel_id IN (SELECT channel_id FROM channels WHERE external=1)${lock}`).get(id)) {
+      return { deleted: 0 };
+    }
+    if (await database.prepare("SELECT 1 FROM user_videos WHERE video_id=? AND status='queued' LIMIT 1").get(id)) {
+      return { error: "video is queued", code: "queued_video_in_use" };
+    }
+    if (await database.prepare("SELECT 1 FROM user_videos WHERE video_id=? AND liked=1 LIMIT 1").get(id)) {
+      return { error: "video is liked", code: "liked_video_in_use" };
+    }
+    if (await database.prepare("SELECT 1 FROM user_playlist_videos WHERE video_id=? LIMIT 1").get(id)) {
+      return { error: "video is in a playlist", code: "playlist_video_in_use" };
+    }
+    if (await database.prepare("SELECT 1 FROM social_posts WHERE video_id=? LIMIT 1").get(id)) {
+      return { error: "video is shared in Social", code: "social_video_in_use" };
+    }
+    const res = await database.prepare("DELETE FROM videos WHERE video_id=? AND channel_id IN (SELECT channel_id FROM channels WHERE external=1)").run(id);
+    await database.prepare("DELETE FROM channels WHERE external=1 AND channel_id NOT IN (SELECT DISTINCT channel_id FROM videos)").run();
+    return { deleted: res.changes };
+  })();
+  if ("error" in result) return c.json(result, 409);
+  return c.json(result);
 });
 
 api.get("/videos/:id/info", async (c) => {
+  if (isLocalChannelId(c.req.param("id"))) return c.json({ info: null, related_refresh: "empty" });
   const uid = currentUserId(c);
   // Restricted child profiles may only open videos already in the library.
   if (childLocalOnly(uid) && !await videoExistsStmt.get(c.req.param("id"))) {
@@ -292,6 +286,7 @@ async function refreshVideoChapters(videoId: string, userId?: number) {
 
 api.get("/videos/:id/chapters", async (c) => {
   const videoId = c.req.param("id");
+  if (isLocalChannelId(videoId)) return c.json({ chapters: [] });
   const cached = await database.prepare("SELECT chapters_json, chapters_fetched_at, is_private FROM videos WHERE video_id = ?")
     .get(videoId) as { chapters_json: string | null; chapters_fetched_at: string | null; is_private: number } | null;
   if (cached?.is_private === 1) return c.json({ chapters: [] });
@@ -315,6 +310,7 @@ api.get("/videos/:id/chapters", async (c) => {
 });
 
 registerVideoCommentRoutes(api, currentUserId);
+registerLiveChatRoutes(api, currentUserId);
 
 interface StoredVideoCreator {
   channelId: string;
@@ -343,6 +339,12 @@ async function storedVideoCreators(videoId: string): Promise<StoredVideoCreator[
 
 api.get("/videos/:id/creators", async (c) => {
   const videoId = c.req.param("id");
+  if (isLocalChannelId(videoId)) {
+    const channel = await database.prepare(`SELECT c.channel_id AS channelId, COALESCE(c.custom_title,c.title) AS title, c.thumbnail AS avatar
+      FROM local_videos lv JOIN channels c ON c.channel_id=lv.channel_id WHERE lv.video_id=?`)
+      .get<{ channelId: string; title: string; avatar: string }>(videoId);
+    return channel ? c.json({ creators: [{ ...channel, subscriberCount: "", handle: "", isOwner: true }] }) : c.json({ creators: [] });
+  }
   const video = await database.prepare(`
     SELECT v.video_id, v.channel_id,
            COALESCE(NULLIF(c.custom_title, ''), c.title) AS title,
@@ -518,7 +520,7 @@ api.get("/videos/:id", async (c) => {
 
   const fill = (rows: VideoRow[]) => {
     for (const r of rows) {
-      if (seen.has(r.video_id) || r.is_short !== 0 || r.watched === 1) continue;
+      if (seen.has(r.video_id) || r.is_short === 1 || r.watched === 1) continue;
       seen.add(r.video_id);
       related.push(r);
       if (related.length >= RELATED_TARGET) break;
@@ -526,16 +528,21 @@ api.get("/videos/:id", async (c) => {
   };
 
   const need = () => RELATED_TARGET - related.length;
+  // Every stage requires a publication date, so COALESCE(published_at, created_at) is just
+  // published_at here. Ordering by the indexed column lets SQLite walk idx_videos_feed_order /
+  // idx_videos_channel_published and stop at the first matches instead of sorting the library.
+  const relatedOrder = "ORDER BY v.published_at DESC, v.video_id DESC";
 
-  // Step 1 — same tags (own + channel-inherited), non-archived, most recent
+  // Step 1 — same tags (own + channel-inherited), non-archived, most recent. Another video
+  // sharing a tag can only come from here, so no later stage repeats this search.
   if (tagRows.length > 0) {
     const tagIds = tagRows.map((t) => t.tag_id);
     const ph = tagIds.map(() => "?").join(",");
     fill(await database.prepare(
-      `${videoSelect(uid)} WHERE v.video_id != ? AND v.published_at IS NOT NULL AND v.published_at != '' AND COALESCE(uv.status, 'inbox') != 'archived' AND COALESCE(uv.watched, 0) != 1 AND v.is_short = 0 AND COALESCE(v.is_unavailable, 0) = 0 AND COALESCE(v.is_private, 0) = 0 AND ${ownedByProfile}
+      `${videoSelect(uid)} WHERE v.video_id != ? AND v.published_at IS NOT NULL AND v.published_at != '' AND COALESCE(uv.status, 'inbox') != 'archived' AND COALESCE(uv.watched, 0) != 1 AND COALESCE(v.is_short, 0) = 0 AND v.is_private = 0 AND COALESCE(v.is_unavailable, 0) = 0 AND ${ownedByProfile}
        AND (EXISTS (SELECT 1 FROM video_tags vt WHERE vt.video_id = v.video_id AND vt.tag_id IN (${ph}))
          OR EXISTS (SELECT 1 FROM channel_tags ct WHERE ct.channel_id = v.channel_id AND ct.tag_id IN (${ph})))
-       ORDER BY COALESCE(v.published_at, v.created_at) DESC LIMIT ?`
+       ${relatedOrder} LIMIT ?`
     ).all(row.video_id, ...tagIds, ...tagIds, RELATED_TARGET) as VideoRow[]);
   }
 
@@ -543,30 +550,17 @@ api.get("/videos/:id", async (c) => {
   if (need() > 0) {
     const seenPh = [...seen].map(() => "?").join(",");
     fill(await database.prepare(
-      `${videoSelect(uid)} WHERE v.channel_id = ? AND v.video_id NOT IN (${seenPh}) AND v.published_at IS NOT NULL AND v.published_at != '' AND COALESCE(uv.status, 'inbox') != 'archived' AND COALESCE(uv.watched, 0) != 1 AND v.is_short = 0 AND COALESCE(v.is_unavailable, 0) = 0 AND COALESCE(v.is_private, 0) = 0${row.external === 1 ? "" : ` AND ${ownedByProfile}`}
-       ORDER BY COALESCE(v.published_at, v.created_at) DESC LIMIT ?`
+      `${videoSelect(uid)} WHERE v.channel_id = ? AND v.video_id NOT IN (${seenPh}) AND v.published_at IS NOT NULL AND v.published_at != '' AND COALESCE(uv.status, 'inbox') != 'archived' AND COALESCE(uv.watched, 0) != 1 AND COALESCE(v.is_short, 0) = 0 AND v.is_private = 0 AND COALESCE(v.is_unavailable, 0) = 0${row.external === 1 ? "" : ` AND ${ownedByProfile}`}
+       ${relatedOrder} LIMIT ?`
     ).all(row.channel_id, ...seen, need()) as VideoRow[]);
   }
 
-  // Step 3 — other channels with any shared tag, fill what's missing
-  if (need() > 0 && tagRows.length > 0) {
-    const tagIds = tagRows.map((t) => t.tag_id);
-    const ph = tagIds.map(() => "?").join(",");
-    const seenPh = [...seen].map(() => "?").join(",");
-    fill(await database.prepare(
-      `${videoSelect(uid)} WHERE v.video_id NOT IN (${seenPh}) AND v.published_at IS NOT NULL AND v.published_at != '' AND COALESCE(uv.status, 'inbox') != 'archived' AND COALESCE(uv.watched, 0) != 1 AND v.is_short = 0 AND COALESCE(v.is_unavailable, 0) = 0 AND COALESCE(v.is_private, 0) = 0 AND ${ownedByProfile}
-       AND (EXISTS (SELECT 1 FROM video_tags vt WHERE vt.video_id = v.video_id AND vt.tag_id IN (${ph}))
-         OR EXISTS (SELECT 1 FROM channel_tags ct WHERE ct.channel_id = v.channel_id AND ct.tag_id IN (${ph})))
-       ORDER BY COALESCE(v.published_at, v.created_at) DESC LIMIT ?`
-    ).all(...seen, ...tagIds, ...tagIds, need()) as VideoRow[]);
-  }
-
-  // Step 4 — any recent non-archived non-short inbox/queued videos
+  // Step 3 — any recent non-archived non-short inbox/queued videos
   if (need() > 0) {
     const seenPh = [...seen].map(() => "?").join(",");
     fill(await database.prepare(
-      `${videoSelect(uid)} WHERE v.video_id NOT IN (${seenPh}) AND v.published_at IS NOT NULL AND v.published_at != '' AND COALESCE(uv.status, 'inbox') != 'archived' AND COALESCE(uv.watched, 0) != 1 AND v.is_short = 0 AND COALESCE(v.is_unavailable, 0) = 0 AND COALESCE(v.is_private, 0) = 0 AND ${ownedByProfile}
-       ORDER BY COALESCE(v.published_at, v.created_at) DESC LIMIT ?`
+      `${videoSelect(uid)} WHERE v.video_id NOT IN (${seenPh}) AND v.published_at IS NOT NULL AND v.published_at != '' AND COALESCE(uv.status, 'inbox') != 'archived' AND COALESCE(uv.watched, 0) != 1 AND COALESCE(v.is_short, 0) = 0 AND v.is_private = 0 AND COALESCE(v.is_unavailable, 0) = 0 AND ${ownedByProfile}
+       ${relatedOrder} LIMIT ?`
     ).all(...seen, need()) as VideoRow[]);
   }
 

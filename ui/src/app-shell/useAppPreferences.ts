@@ -5,6 +5,10 @@ import { emit, subscribe } from "../events";
 import { parseNavConfig, type NavConfigEntry } from "../nav";
 import { queueSettingWrite } from "../settingsWriteQueue";
 import { applyVideoCardSize } from "../videoCardSize";
+import { applySurfaceMaterial } from "../surfaceMaterial";
+import { applySurfaceTint } from "../surfaceTint";
+import { applyUiFont } from "../uiFonts";
+import { setSeasonalPreferences } from "../seasonalTheme";
 import { applyWatchedStyle, parseWatchedStyle } from "../watchedStyle";
 const DEFAULT_PROFILE_PERMISSIONS: ProfilePermissions = {
   profile_id: 0,
@@ -25,8 +29,8 @@ export function useAppPreferences() {
   const [permissionsReady, setPermissionsReady] = useState(false);
   const removingLegacyFeedSortRef = useRef(false);
 
-  const loadSettings = useCallback(() => {
-    api.settings().then((result) => {
+  const loadSettings = useCallback((fresh = false) => {
+    api.settings({ fresh }).then((result) => {
       const settings = result.settings;
       setAppSettings(settings);
       setAppName(settings.app_name || "YT Zero");
@@ -34,6 +38,10 @@ export function useAppPreferences() {
       applyVideoCardSize(settings.grid_size);
       emit("video-card-size-applied");
       applyWatchedStyle(parseWatchedStyle(settings.watched_style));
+      applyUiFont(settings.ui_font);
+      applySurfaceMaterial(settings.surface_material);
+      applySurfaceTint(settings.surface_tint, settings.surface_tint_strength);
+      setSeasonalPreferences(settings);
       document.documentElement.dataset.videoCardActions = ["always", "bar_always", "on_demand", "delay", "off"].includes(settings.video_card_actions) ? settings.video_card_actions : "hover";
       document.documentElement.dataset.videoCardPreview = ["off", "downloaded"].includes(settings.video_card_preview) ? settings.video_card_preview : "all";
       document.documentElement.dataset.videoCardSwipeDevices = settings.video_card_swipe_devices || '{"version":1,"devices":["desktop","tablet","mobile"]}';
@@ -52,7 +60,7 @@ export function useAppPreferences() {
   const feedSort: "published" | "arrival" = appSettings?.feed_sort === "arrival" ? "arrival" : "published";
   const changeFeedSort = useCallback((next: "published" | "arrival") => {
     setAppSettings((current) => current ? { ...current, feed_sort: next } : current);
-    queueSettingWrite("feed_sort", { feed_sort: next }, { onError: loadSettings });
+    queueSettingWrite("feed_sort", { feed_sort: next }, { onError: () => loadSettings(true) });
     if (location.pathname === "/" && new URLSearchParams(location.search).has("sort")) {
       removingLegacyFeedSortRef.current = true;
       const params = new URLSearchParams(location.search);
@@ -75,7 +83,7 @@ export function useAppPreferences() {
     if (feedSort !== "arrival") changeFeedSort("arrival");
   }, [location.pathname, location.search, appSettings, feedSort, changeFeedSort]);
 
-  useEffect(loadSettings, [loadSettings]);
+  useEffect(() => loadSettings(), [loadSettings]);
   useEffect(() => {
     api.profilePermissions()
       .then((result) => setProfilePermissions(result.permissions))
@@ -85,7 +93,7 @@ export function useAppPreferences() {
   useEffect(() => {
     const events = ["app-name-changed", "sidebar-nav-changed", "watched-style-changed", "video-card-size-changed", "feed-visibility-settings-changed",
       "video-card-actions-changed", "player-settings-changed", "child-watching-settings-changed", "top-channels-changed", "shorts-settings-changed"];
-    const unsubscribes = events.map((event) => subscribe(event, loadSettings));
+    const unsubscribes = events.map((event) => subscribe(event, () => loadSettings(true)));
     return () => unsubscribes.forEach((unsubscribe) => unsubscribe());
   }, [loadSettings]);
 

@@ -101,9 +101,9 @@ export async function applyFilterRuleToAll(ruleId: number): Promise<number> {
  * title can still keep a video out of a feed, but it never takes away one a
  * whitelist let in, and nothing the profile already sorted is touched.
  */
-type VideoWords = { channel_id: string; title: string; title_original: string | null; description: string };
+type VideoWords = { channel_id: string; title: string; uploader_title: string | null; description: string };
 
-const wordsOf = database.prepare("SELECT channel_id, title, title_original, description FROM videos WHERE video_id = ?");
+const wordsOf = database.prepare("SELECT channel_id, title, COALESCE(uploader_title, title_original) AS uploader_title, description FROM videos WHERE video_id = ?");
 
 async function videoWords(videoId: string): Promise<VideoWords | null> {
   return ((await wordsOf.get(videoId)) as VideoWords | null) ?? null;
@@ -111,7 +111,7 @@ async function videoWords(videoId: string): Promise<VideoWords | null> {
 
 // An uploader's title filled in with what was shown all along is no new word.
 function sameWords(a: VideoWords, b: VideoWords): boolean {
-  return a.title === b.title && (a.title_original || a.title) === (b.title_original || b.title) && a.description === b.description;
+  return a.title === b.title && (a.uploader_title || a.title) === (b.uploader_title || b.title) && a.description === b.description;
 }
 
 /** The reject rules again, on the words a video has now: the shown title and the uploader's own. */
@@ -121,7 +121,7 @@ export async function refilterVideo(videoId: string): Promise<void> {
   const rules = await database
     .prepare("SELECT * FROM filter_rules WHERE action = 'reject' AND user_id IS NOT NULL AND (channel_id IS NULL OR channel_id = ?)")
     .all(words.channel_id) as FilterRule[];
-  const titles = [words.title, words.title_original ?? ""].filter((title, k, all) => title && all.indexOf(title) === k);
+  const titles = [words.title, words.uploader_title ?? ""].filter((title, k, all) => title && all.indexOf(title) === k);
   if (!titles.length) titles.push(""); // a description rule still has something to look at
   const archived = new Set<number>();
   for (const rule of rules) {

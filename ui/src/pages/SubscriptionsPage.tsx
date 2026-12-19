@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "./SubscriptionsPage.css";
 import { Link } from "react-router-dom";
-import { AlertTriangle, Clock3, LoaderCircle, Plus, RefreshCw, Search, Users, XCircle } from "lucide-react";
+import { AlertTriangle, Clock3, LoaderCircle, Plus, RefreshCw, Search, Tags, Users, XCircle } from "lucide-react";
 import { api, type Channel, type ChannelSyncJob, type ChannelSyncJobChannel, type Tag } from "../api";
 import { img } from "../img";
 import { useI18n } from "../i18n";
@@ -10,10 +10,11 @@ import TagChip from "../components/TagChip";
 import TagCreateForm from "../components/TagCreateForm";
 import TagFilterBar from "../components/TagFilterBar";
 import TagPickerMenu from "../components/TagPickerMenu";
-import { TableSkeleton } from "../components/LoadingState";
+import "../components/LoadingState.css";
 import ChannelSearchPicker from "../components/ChannelSearchPicker";
 import ChannelSyncDialog from "../components/ChannelSyncDialog";
-import { Badge, Button, EmptyState, IconButton, PageHeader, Popover, ProgressBar, SelectMenu, useHorizontalDragScroll } from "../components/ui";
+import { Badge, Button, Checkbox, EmptyState, IconButton, PageHeader, Popover, ProgressBar, SelectMenu, useHorizontalDragScroll } from "../components/ui";
+import LocalChannelCreateDialog from "../components/LocalChannelCreateDialog";
 import EmptyArt from "../components/illustrations/EmptyArt";
 import { emit, emitToast } from "../events";
 import { channelCanSync, isChannelSyncRateLimitMessage } from "../channelSync";
@@ -167,7 +168,29 @@ function ChannelTagsRow({ channel, tags, onApply, onTagCreated }: { channel: Cha
   );
 }
 
-export default function SubscriptionsPage() {
+function SubscriptionsSkeleton({ count = 12 }: { count?: number }) {
+  const { t } = useI18n();
+  return (
+    <div className="subs-grid" role="status" aria-label={t("loading")}>
+      {Array.from({ length: count }, (_, index) => (
+        <div className="subs-card subs-card--skeleton" aria-hidden="true" key={index}>
+          <div className="subs-card-head">
+            <div className="subs-card-main">
+              <div className="skeleton subs-card-avatar" />
+              <div className="subs-card-body">
+                <div className="skeleton subs-skeleton-title" />
+                <div className="skeleton subs-skeleton-meta" />
+              </div>
+            </div>
+          </div>
+          <div className="subs-card-tags-row"><div className="skeleton subs-skeleton-tag-button" /></div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export default function SubscriptionsPage({ isAdmin }: { isAdmin: boolean }) {
   const { t } = useI18n();
   useDocumentTitle(t("subscriptions"));
   const [channels, setChannels] = useState<Channel[]>([]);
@@ -182,6 +205,14 @@ export default function SubscriptionsPage() {
   // silently hide newly-followed channels that have no tags yet, making them
   // look "missing" from subscriptions. Always start unfiltered.
   const [selectedTags, setSelectedTags] = useState<number[]>([]);
+  const [bulkSelecting, setBulkSelecting] = useState(false);
+  const [bulkChannelIds, setBulkChannelIds] = useState<string[]>([]);
+  const [bulkTagIds, setBulkTagIds] = useState<number[]>([]);
+  const [bulkTagMenuOpen, setBulkTagMenuOpen] = useState(false);
+  const [bulkPending, setBulkPending] = useState(false);
+  const [bulkNewTagName, setBulkNewTagName] = useState("");
+  const [bulkNewTagColor, setBulkNewTagColor] = useState("#3ea6ff");
+  const [localChannelDialogOpen, setLocalChannelDialogOpen] = useState(false);
   const [syncDialogOpen, setSyncDialogOpen] = useState(false);
   const [syncDialogChannelIds, setSyncDialogChannelIds] = useState<string[] | undefined>();
   const { job: syncJob, loading: syncActivityLoading, start: startChannelSync } = useChannelSyncActivity();
@@ -191,6 +222,7 @@ export default function SubscriptionsPage() {
   const syncSummaryExpired = syncJob?.status === "completed" && syncJob.failed === 0
     && Number.isFinite(syncFinishedAt) && Date.now() - syncFinishedAt >= SYNC_SUMMARY_AUTO_DISMISS_MS;
   const channelSyncStates = useMemo(() => new Map(syncJob?.channels.map((channel) => [channel.channelId, channel]) ?? []), [syncJob]);
+  const bulkSelectedSet = useMemo(() => new Set(bulkChannelIds), [bulkChannelIds]);
   const refreshedTerminalJobsRef = useRef(new Set<string>());
   const refreshingTerminalJobsRef = useRef(new Set<string>());
 
@@ -304,6 +336,44 @@ export default function SubscriptionsPage() {
       });
   };
 
+  const applyBulkTags = async (operation: "add" | "remove") => {
+    if (bulkPending || !bulkChannelIds.length || !bulkTagIds.length) return;
+    setBulkPending(true);
+    try {
+      await api.bulkTagChannels(bulkChannelIds, bulkTagIds, operation);
+      const response = await api.channels();
+      setChannels(response.channels.filter((channel) => channel.followed !== 0));
+      emit("tags-changed");
+      emitToast(t(operation === "add" ? "bulkTagsAdded" : "bulkTagsRemoved"), "success");
+      setBulkChannelIds([]);
+      setBulkTagIds([]);
+      setBulkSelecting(false);
+      setBulkTagMenuOpen(false);
+    } catch (error) {
+      console.error(error);
+      emitToast(t("bulkTagsError"), "danger");
+    } finally {
+      setBulkPending(false);
+    }
+  };
+
+  const createBulkTag = async () => {
+    if (!bulkNewTagName.trim() || bulkPending) return;
+    setBulkPending(true);
+    try {
+      const { tag } = await api.addTag(bulkNewTagName.trim(), bulkNewTagColor);
+      setTags((current) => current.some((item) => item.id === tag.id) ? current : [...current, tag]);
+      setBulkTagIds((current) => current.includes(tag.id) ? current : [...current, tag.id]);
+      setBulkNewTagName("");
+      emit("tags-changed");
+    } catch (error) {
+      console.error(error);
+      emitToast(t("bulkTagsError"), "danger");
+    } finally {
+      setBulkPending(false);
+    }
+  };
+
   const startSync = async (channelIds: string[]) => {
     await startChannelSync(channelIds);
     emitToast(t("channelSyncStarted"), "scheduled");
@@ -322,6 +392,8 @@ export default function SubscriptionsPage() {
     <>
       <PageHeader className="subscriptions-page-header" title={t("subscriptions")} description={t("followedChannelsCount", { n: channels.length })} actions={<>
         <Button leadingIcon={<RefreshCw className={syncRunning ? "spin" : undefined} />} disabled={loading || syncActivityLoading || channels.every((channel) => !channelCanSync(channel))} onClick={() => openSyncDialog()}>{t("channelSyncChannels")}</Button>
+        <Button leadingIcon={<Tags />} onClick={() => { setBulkSelecting((current) => !current); setBulkChannelIds([]); setBulkTagIds([]); setBulkTagMenuOpen(false); }} disabled={loading || channels.length === 0}>{t(bulkSelecting ? "bulkTagsCancel" : "bulkTagsManage")}</Button>
+        {isAdmin && <Button leadingIcon={<Plus />} onClick={() => setLocalChannelDialogOpen(true)}>{t("localChannelCreate")}</Button>}
         <ChannelSearchPicker onAdded={load} />
       </>} />
 
@@ -355,6 +427,34 @@ export default function SubscriptionsPage() {
         />
       </div>
 
+      {bulkSelecting && <div className="subs-bulk-toolbar">
+        <Checkbox
+          label={t("bulkTagsSelectVisible")}
+          checked={filteredChannels.length > 0 && filteredChannels.every((channel) => bulkSelectedSet.has(channel.channel_id))}
+          disabled={filteredChannels.length === 0 || filteredChannels.length > 500 || bulkPending}
+          onChange={(event) => {
+            const visible = new Set(filteredChannels.map((channel) => channel.channel_id));
+            setBulkChannelIds((current) => event.target.checked
+              ? [...new Set([...current, ...visible])]
+              : current.filter((id) => !visible.has(id)));
+          }}
+        />
+        <span>{t("bulkTagsSelected", { count: bulkChannelIds.length })}</span>
+        <Popover
+          open={bulkTagMenuOpen}
+          onOpenChange={setBulkTagMenuOpen}
+          align="start"
+          surface="menu"
+          trigger={<Button disabled={bulkChannelIds.length === 0 || bulkPending} leadingIcon={<Tags />}>{t("bulkTagsChoose")}</Button>}
+        >
+          <TagPickerMenu tags={tags} selectedTagIds={bulkTagIds} onToggle={(tag) => setBulkTagIds((current) => current.includes(tag.id) ? current.filter((id) => id !== tag.id) : [...current, tag.id])}>
+            <TagCreateForm title={t("newTag")} name={bulkNewTagName} color={bulkNewTagColor} placeholder={t("tagNamePlaceholder")} submitLabel={t("addTag")} disabled={bulkPending} onNameChange={setBulkNewTagName} onColorChange={setBulkNewTagColor} onSubmit={createBulkTag} />
+          </TagPickerMenu>
+        </Popover>
+        <Button disabled={!bulkChannelIds.length || !bulkTagIds.length || bulkPending} onClick={() => void applyBulkTags("add")}>{t("bulkTagsAdd")}</Button>
+        <Button disabled={!bulkChannelIds.length || !bulkTagIds.length || bulkPending} onClick={() => void applyBulkTags("remove")}>{t("bulkTagsRemove")}</Button>
+      </div>}
+
       <TagFilterBar
         tags={tags.filter((t) => !t.hidden_from_filters)}
         selected={selectedTags}
@@ -363,7 +463,7 @@ export default function SubscriptionsPage() {
       />
 
       {loading ? (
-        <TableSkeleton rows={8} columns={3} />
+        <SubscriptionsSkeleton />
       ) : filteredChannels.length === 0 ? (
         query || selectedTags.length > 0 ? (
           // A filtered miss is a query outcome, not a milestone — stays plain
@@ -384,6 +484,13 @@ export default function SubscriptionsPage() {
             const syncEnabled = channelCanSync(ch);
             const title = ch.title || ch.channel_id;
             return <div key={ch.channel_id} className="subs-card">
+              {bulkSelecting && <Checkbox
+                className="subs-card-selection"
+                label={t("bulkTagsSelectChannel", { channel: title })}
+                checked={bulkSelectedSet.has(ch.channel_id)}
+                disabled={bulkPending || (!bulkSelectedSet.has(ch.channel_id) && bulkChannelIds.length >= 500)}
+                onChange={(event) => setBulkChannelIds((current) => event.target.checked ? [...current, ch.channel_id] : current.filter((id) => id !== ch.channel_id))}
+              />}
               <div className="subs-card-head">
                 <Link to={`/channel/${ch.channel_id}`} className="subs-card-main">
                   {ch.thumbnail ? (
@@ -398,6 +505,7 @@ export default function SubscriptionsPage() {
                     {ch.subscriber_count && <div className="subs-card-meta">{ch.subscriber_count} {t("subscribers")}</div>}
                   </div>
                 </Link>
+                {!ch.channel_id.startsWith("local:") && (
                 <IconButton
                   className="subs-card-sync-button"
                   size="sm"
@@ -408,6 +516,7 @@ export default function SubscriptionsPage() {
                   disabled={!syncEnabled || syncActivityLoading}
                   onClick={() => openSyncDialog([ch.channel_id])}
                 />
+                )}
               </div>
               {syncState && <ChannelSyncCardStatus channel={syncState} />}
               <ChannelTagsRow channel={ch} tags={tags} onApply={(nextTags) => applyChannelTags(ch, nextTags)} onTagCreated={(tag) => setTags((current) => current.some((item) => item.id === tag.id) ? current : [...current, tag])} />
@@ -417,6 +526,7 @@ export default function SubscriptionsPage() {
       )}
 
       <ChannelSyncDialog channels={channels} open={syncDialogOpen} onOpenChange={setSyncDialogVisibility} initialChannelIds={syncDialogChannelIds} onStart={startSync} />
+      <LocalChannelCreateDialog open={localChannelDialogOpen} onOpenChange={setLocalChannelDialogOpen} onCreated={load} />
     </>
   );
 }

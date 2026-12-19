@@ -10,16 +10,12 @@ test("an Apple television already offers the design canvas, and is left alone", 
 test("a television that reports half the design width gets the canvas back, shrunk onto it", () => {
   const canvas = resolveTvCanvas({ width: 960, height: 540 });
   expect(canvas).toEqual({ width: 1920, height: 1080, scale: 0.5, fontScale: 1 });
-  // What the grid reads: the four-column breakpoint is 1400, and the row must
-  // fit in what is left beside the sidebar rather than run off the screen.
-  expect(canvas.width - 116).toBeGreaterThan(1400);
   expect(canvas.width * canvas.scale).toBe(960);
+  expect(canvas.height * canvas.scale).toBe(540);
 });
 
 test("a screen wider than the design is given the extra room, not a magnified copy", () => {
-  const canvas = resolveTvCanvas({ width: 2560, height: 1440 });
-  expect(canvas.scale).toBe(1);
-  expect(canvas.width).toBe(2560);
+  expect(resolveTvCanvas({ width: 2560, height: 1440 })).toMatchObject({ width: 2560, height: 1440, scale: 1 });
 });
 
 test("an unusual aspect ratio keeps its own shape", () => {
@@ -47,27 +43,27 @@ function sourceFiles(directory: string): string[] {
 }
 
 test("nothing below the root measures the raw window instead of the canvas", () => {
-  // The root reads the real screen to size the canvas, and `useViewport` reads
-  // it as its fallback. Anywhere else it is half the figure the layout expects.
-  const allowed = new Set(["viewport.ts"]);
-  const offenders: string[] = [];
-  for (const file of sourceFiles(new URL("../src", import.meta.url).pathname)) {
-    if (allowed.has(file.split("/").pop()!)) continue;
-    if (readFileSync(file, "utf8").includes("useWindowDimensions")) offenders.push(file);
-  }
+  const offenders = sourceFiles(new URL("../src", import.meta.url).pathname)
+    .filter((file) => !file.endsWith("/viewport.ts") && readFileSync(file, "utf8").includes("useWindowDimensions"));
   expect(offenders).toEqual([]);
 });
 
+test("screen-coordinate measurements are only used where they are divided by the canvas scale", () => {
+  const allowed = ["/screens/FeedScreen.tsx"];
+  const offenders = sourceFiles(new URL("../src", import.meta.url).pathname)
+    .filter((file) => /measureInWindow|\bpageX\b|\bpageY\b/.test(readFileSync(file, "utf8")))
+    .filter((file) => !allowed.some((suffix) => file.endsWith(suffix)));
+  expect(offenders).toEqual([]);
+  const feed = readFileSync(new URL("./screens/FeedScreen.tsx", import.meta.url).pathname, "utf8");
+  expect(feed).toContain("(y - anchor) / scale");
+});
+
 test("every modal applies the canvas again, being a root of its own", () => {
-  // React Native gives a modal its own native window on Android, outside the
-  // view the root scales. Its contents are written in the same design points,
-  // so a modal that forgets this is drawn at twice the size around it.
-  const offenders: string[] = [];
-  for (const file of sourceFiles(new URL("../src", import.meta.url).pathname)) {
-    if (file.endsWith("TvModalCanvas.tsx")) continue;
+  const offenders = sourceFiles(new URL("../src", import.meta.url).pathname).filter((file) => {
+    if (file.endsWith("/TvModalCanvas.tsx")) return false;
     const text = readFileSync(file, "utf8");
-    if (text.includes("<Modal") && !text.includes("<TvModalCanvas>")) offenders.push(file);
-  }
+    return text.includes("<Modal") && !text.includes("<TvModalCanvas>");
+  });
   expect(offenders).toEqual([]);
 });
 

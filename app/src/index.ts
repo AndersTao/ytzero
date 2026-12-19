@@ -6,7 +6,6 @@ import { registerChannelLiveFeedRoutes } from "./routes/channelLiveFeedRoutes";
 import { repairStreamBadges } from "./streamVerification";
 import { warmPotProvider } from "./ytdlpPotProvider";
 import { provisionManagedYtdlp } from "./ytdlpProvision";
-import { registerInvidiousCompat } from "./compat/invidious";
 import { registerJellyfinCompat } from "./compat/jellyfin";
 import { db, getSetting, reloadSettingCache } from "./db";
 import { database, databaseConfig } from "./database";
@@ -26,6 +25,7 @@ import { deploymentMode } from "./deploymentMode";
 import { reloadPluginEnabledCache } from "./plugins";
 import { startClusterHeartbeat } from "./clusterRuntime";
 import { createPublicShareRouter } from "./routes/publicShareRoutes";
+import { registerInvidiousCompat } from "./compat/invidious";
 import { startLocalDiscovery } from "./localDiscovery";
 
 if (environmentAuthMethod() && !environmentAuthPasswordConfigured()) {
@@ -54,11 +54,8 @@ app.get("/api/health", async (c) => {
   return c.json({ status: "ok", app: "ytzero", version: VERSION, commit: COMMIT, uptime: Math.round(process.uptime()), database: mode.database, background_tasks: mode.backgroundTasks });
 });
 
-// Invidious-speaking routes for third-party clients, off unless asked for.
-// Declared before the API router for the same reason /api/health is: they must
-// answer without the session middleware, which no such client can satisfy.
-registerInvidiousCompat(app);
-// The same for Jellyfin clients (Rivulet on the Apple TV), under /jellyfin.
+// Jellyfin clients (Rivulet on the Apple TV), under /jellyfin and off unless asked for. Declared before the
+// API router: no such client can satisfy the session middleware.
 registerJellyfinCompat(app);
 
 // Public bearer links live outside the authenticated API router. This router
@@ -71,6 +68,9 @@ app.route("/share", createPublicShareRouter(uiDir));
 registerWebSubCallback(app);
 registerWebSubAdminRoutes(api, { isAdmin });
 registerChannelLiveFeedRoutes(api);
+// Invidious-compatible API for third-party clients. Its paths live under /api/v1, so it must be
+// registered before the API router; it answers 404 until an administrator or the environment enables it.
+registerInvidiousCompat(app);
 
 app.route("/api", api);
 

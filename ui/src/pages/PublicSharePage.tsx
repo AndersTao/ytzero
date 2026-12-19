@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Clapperboard, ListVideo, LoaderCircle, Play } from "lucide-react";
-import { Route, Routes, useNavigate, useParams } from "react-router-dom";
+import { Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import type { PlaylistVideo, PublicShareData, VideoCreator } from "../api";
 import LocalPlayer, { type LocalPlayerHandle, type LocalPlayerShortcut } from "../components/LocalPlayer";
+import { consumeSleepEnd } from "../playerSleepTimer";
 import VideoCreators from "../components/VideoCreators";
 import { Button, EmptyState, IconButton } from "../components/ui";
 import WatchChapterPanel from "../components/watch/WatchChapterPanel";
@@ -32,6 +33,10 @@ async function loadPublicShare(token: string, videoId?: string, page = 0): Promi
 function PublicShareView() {
   const { token = "", videoId } = useParams<{ token: string; videoId?: string }>();
   const { t } = useI18n();
+  const location = useLocation();
+  const timestampParam = new URLSearchParams(location.search).get("t");
+  const timestamp = timestampParam && /^\d+$/.test(timestampParam) ? Number(timestampParam) : 0;
+  const sharedStartSeconds = Number.isSafeInteger(timestamp) && timestamp > 0 ? timestamp : 0;
   const navigate = useNavigate();
   const playerRef = useRef<LocalPlayerHandle>(null);
   const playerShellRef = useRef<HTMLDivElement>(null);
@@ -193,6 +198,7 @@ function PublicShareView() {
                     ref={playerRef}
                     src={data.playback.url}
                     poster={video.thumbnail}
+                    startSeconds={sharedStartSeconds}
                     autoplay={false}
                     title={video.title}
                     channelTitle={video.channel_title}
@@ -206,7 +212,7 @@ function PublicShareView() {
                     onShortcut={showShortcutFeedback}
                     onPrevious={previous ? () => openVideo(previous.video_id) : undefined}
                     onNext={next ? () => openVideo(next.video_id) : undefined}
-                    onEnded={next ? () => openVideo(next.video_id) : undefined}
+                    onEnded={() => { if (!consumeSleepEnd() && next) openVideo(next.video_id); }}
                   />
                   {feedback && <WatchPlayerFeedback key={feedback.id} feedback={feedback} keyboardSeekSeconds={KEYBOARD_SEEK_SECONDS} />}
                 </div>}
@@ -214,8 +220,9 @@ function PublicShareView() {
                   key={video.video_id}
                   ref={playerRef}
                   chapters={data.chapters}
-                  onEnded={next ? () => openVideo(next.video_id) : undefined}
+                  onEnded={() => { if (!consumeSleepEnd() && next) openVideo(next.video_id); }}
                   title={video.title}
+                  startSeconds={sharedStartSeconds}
                   videoId={video.video_id}
                 />}
                 {!video && <div className="watch-player wp-panel"><div className="wp-panel-content"><EmptyState icon={<ListVideo />} title={t("publicShareEmptyPlaylist")} description={t("publicShareEmptyPlaylistHint")} /></div></div>}
