@@ -20,6 +20,7 @@
 
 ## Persistence and backup compatibility
 
+- This is a fork of Pelski/ytzero that takes in upstream's versions. Read `docs/fork.md` before adding a feature, a migration or a text, and before merging upstream: it says where the fork's own code goes so the next merge stays small.
 - Read `docs/backup-restore-architecture.md` before adding or changing persistent settings, database state, plugin state, profile-owned data, or files under `data/`.
 - Every persistent field must be explicitly classified as portable configuration, portable personal state, rebuildable cache, transient state, secret, or machine-bound data. Update the document and the owning backup adapter/section when that classification or serialized shape changes.
 - Portable backup is domain-based and versioned; never expose a new table or setting through a generic database/settings dump. New portable entities need stable identifiers, dependencies, merge/replace semantics, idempotent restore behavior, and old-backup compatibility.
