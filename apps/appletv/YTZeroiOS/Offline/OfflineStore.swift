@@ -54,6 +54,8 @@ final class OfflineStore {
         var height: Int?
         /// Deleted after it was watched, kept only until the server hears of it.
         var gone = false
+        /// Plays without a connection that the server has not heard of yet.
+        var plays: [APIClient.OfflinePlay]?
 
         var id: String { video.id }
     }
@@ -318,7 +320,7 @@ final class OfflineStore {
 
     /// Back from the player: kept here for a video on this device, and handed
     /// to the server, now or once it can be reached.
-    func played(_ video: Video, finished: Bool, client: APIClient) {
+    func played(_ video: Video, finished: Bool, play: APIClient.OfflinePlay? = nil, client: APIClient) {
         guard entry(for: video.id) != nil else { return }
         update(video.id) {
             if finished {
@@ -330,6 +332,8 @@ final class OfflineStore {
                 $0.video.watchPosition = position
                 $0.video.watchDuration = video.watchDuration
             }
+            // As many as the server takes at once; the oldest give way.
+            if let play { $0.plays = (($0.plays ?? []) + [play]).suffix(100) }
             $0.unsynced = true
         }
         // Gone from Main at once, also when it was played from Downloads.
@@ -353,6 +357,10 @@ final class OfflineStore {
     private func sync(_ id: String, finished: Bool, client: APIClient) async {
         guard let entry = all.first(where: { $0.id == id && $0.profile == profile }), entry.unsynced else { return }
         do {
+            if let plays = entry.plays, !plays.isEmpty {
+                try await client.reportOfflinePlays(id, plays)
+                update(id) { $0.plays = nil }
+            }
             if finished {
                 try await client.markWatched(id)
             } else if let position = entry.position, let duration = entry.duration {

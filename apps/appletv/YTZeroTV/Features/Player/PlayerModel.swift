@@ -49,6 +49,12 @@ final class PlayerModel {
     /// Why the last stream did not play, as AVPlayer put it (shown on failure).
     private var lastStreamError: String?
     private var lastSaved: Double = 0
+    /// When a copy kept on this device began playing, and how long it has
+    /// played that the server has not heard about, having no connection.
+    private(set) var localStart: Date?
+    private(set) var unreportedSeconds: Double = 0
+    /// Played since the last position was handed over.
+    private var playedSinceSave: Double = 0
     private var overlayToken = 0
     private var flashToken = 0
     /// SponsorBlock: the parts to jump past, which were counted, and the
@@ -160,9 +166,11 @@ final class PlayerModel {
         }
         await turnOffCaptions(on: item)
         player.play()
+        localStart = .now
         wantsToPlay = true
         phase = .playing
         hideOverlaySoon()
+        Task { try? await client.recordVisit(video.id) }
         // Offline this simply finds nothing, and the copy plays as it is.
         Task { startSkipping((try? await client.skipSegments(video.id)) ?? [], video: video, client: client) }
         await withTaskGroup(of: Void.self) { group in
@@ -184,6 +192,18 @@ final class PlayerModel {
         return position >= length - 2 || (length > 30 && position >= length * watchedFraction)
     }
 
+    /// Hands the position over, which is also how the server counts the time
+    /// watched. What could not be handed over is kept for `OfflineStore`.
+    private func report(video: Video, client: APIClient) async {
+        let played = playedSinceSave
+        playedSinceSave = 0
+        do {
+            try await client.saveProgress(video.id, position: position, duration: duration)
+        } catch {
+            unreportedSeconds += played
+        }
+    }
+
     /// Called when the player closes: last position, then let the stream go.
     /// Returns the video as far as it was watched, once the server has it.
     @discardableResult
@@ -202,10 +222,12 @@ final class PlayerModel {
             try? await client.markWatched(video.id)
         }
         if !finished, duration > 0, position >= 1 {
-            try? await client.saveProgress(video.id, position: position, duration: duration)
+            await report(video: video, client: client)
             watched.watchPosition = position
             watched.watchDuration = duration
         }
+        // Played to the end without a connection: no last position told of it.
+        if unreportedSeconds > 0 { unreportedSeconds += playedSinceSave }
         if let ticket {
             await client.releaseTicket(video.id, ticket: ticket)
             self.ticket = nil
@@ -350,9 +372,10 @@ final class PlayerModel {
             isPlaying = player.timeControlStatus != .paused
             // Also catches a part played into by a seek, which the observer does not.
             if isPlaying { skipIfInSegment(at: position) }
+            if isPlaying { playedSinceSave += 1 }
             if isPlaying, duration > 0, abs(position - lastSaved) >= 15 {
                 lastSaved = position
-                try? await client.saveProgress(video.id, position: position, duration: duration)
+                await report(video: video, client: client)
             }
             if let ticket, renewEvery > 0, ContinuousClock.now - lastRenewal >= .seconds(renewEvery) {
                 lastRenewal = .now

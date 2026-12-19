@@ -388,6 +388,20 @@ nonisolated struct APIClient: Sendable {
         try expectSuccess(data, response)
     }
 
+    /// A play without a connection, told to the server afterwards.
+    struct OfflinePlay: Codable, Equatable, Sendable {
+        let startedAt: Date
+        let seconds: Double
+    }
+
+    func reportOfflinePlays(_ id: String, _ plays: [OfflinePlay]) async throws {
+        struct Play: Encodable, Sendable { let started_at: String; let seconds: Double }
+        struct Body: Encodable, Sendable { let plays: [Play] }
+        let body = Body(plays: plays.map { Play(started_at: $0.startedAt.ISO8601Format(), seconds: $0.seconds) })
+        let (data, response) = try await send(request("/videos/\(id)/offline-plays", method: "POST", body: body))
+        try expectSuccess(data, response)
+    }
+
     // MARK: Playback
 
     /// A playable stream for the video; `.pending` while the server prepares it.

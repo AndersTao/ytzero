@@ -20,7 +20,7 @@ const lineLimits: Record<string, number> = {
   "app/src/routes/systemRoutes.ts": 145,
   "app/src/routes/tagRoutes.ts": 148,
   "app/src/routes/userPlaylistRoutes.ts": 263,
-  "app/src/routes/videoActionRoutes.ts": 232,
+  "app/src/routes/videoActionRoutes.ts": 236,
   "app/src/routes/videoRoutes.ts": 615,
   "app/src/videoRoutesSupport.ts": 137,
   "app/src/routeCache.ts": 11,
