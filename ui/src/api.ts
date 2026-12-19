@@ -1,5 +1,5 @@
 import { apiFetch } from "./apiTransport";
-import { http, sharedGet } from "./apiHttp";
+import { http, pageGet, sharedGet } from "./apiHttp";
 import { devicePairingApi } from "./devicePairingApi";
 import type { EmojiSkinTone } from "./emojiSkinTone";
 import { createSocialWatchPartyApi } from "./socialWatchPartyApi";
@@ -59,6 +59,7 @@ import {
   type DownloadRuleInput,
   type DownloadRulePreview,
   type DownloadSummary,
+  type RemovedDownload,
   type DownloadsResponse,
   type FilterRule,
   type FollowedPlaylist,
@@ -67,6 +68,7 @@ import {
   type ImportCommitPayload,
   type ImportCommitResult,
   type ImportManifest,
+  type LiveChatResponse,
   type MembersOnlyVisibility,
   type ManagedPublicShare,
   type NotificationCategory,
@@ -109,7 +111,7 @@ import {
   type VideoSubtitle,
   type YtdlpConfig,
   type YtdlpUpdateResult,
-  type ClientTokenList,
+  type YouTubeTrafficSnapshot,
 } from "./apiTypes";
 import type { ChannelPost } from "./channelPostTypes";
 import type { ExternalSearch, SearchProviderDescription } from "./searchProviderTypes";
@@ -119,6 +121,10 @@ export { ApiError } from "./apiHttp";
 export type { FeedBuilderConfig, FeedMediaMode, FeedRecipe, FeedRecipeSources } from "../../shared/feedBuilder";
 export interface FeedBuilderOption { id: string; label: string; color?: string; filter_only?: number; }
 export interface FeedBuilderOptions { channels: FeedBuilderOption[]; tags: FeedBuilderOption[]; youtubePlaylists: FeedBuilderOption[]; userPlaylists: FeedBuilderOption[]; }
+export interface SearchSuggestionsResponse {
+  channels: { channel_id: string; title: string; thumbnail: string | null }[];
+  suggestions: string[];
+}
 function withBrowserPublicShareUrl(share: ManagedPublicShare): ManagedPublicShare {
   return { ...share, url: new URL(`/share/${encodeURIComponent(share.token)}`, window.location.origin).toString() };
 }
@@ -126,11 +132,6 @@ export const api = {
   health: () => http<AppHealth>("/health"),
   clusterStatus: () => http<ClusterStatus>("/cluster/status"),
   databaseStatus: () => http<DatabaseStatus>("/database/status"),
-  clientTokens: () => http<ClientTokenList>("/invidious/tokens"),
-  // The only moment a token is readable: what is stored is a keyed hash of it.
-  mintClientToken: (name: string) => http<{ id: number; token: string }>("/invidious/tokens", { method: "POST", body: JSON.stringify({ name }) }),
-  renameClientToken: (id: number, name: string) => http<{ ok: boolean }>(`/invidious/tokens/${id}`, { method: "PATCH", body: JSON.stringify({ name }) }),
-  revokeClientToken: (id: number) => http<{ ok: boolean }>(`/invidious/tokens/${id}`, { method: "DELETE" }),
   migrateDatabaseToPostgres: (target_url: string) => http<{ receiptId: string; tables: number; rows: number; next: string }>("/database/migration/sqlite-to-postgres", { method: "POST", body: JSON.stringify({ target_url }) }),
   confirmDatabaseMigration: () => http<{ ok: true; status: DatabaseStatus }>("/database/migration/confirm", { method: "POST", body: "{}" }),
   backupOptions: () => http<BackupOptions>("/backup/options"),
@@ -195,6 +196,11 @@ export const api = {
     }),
   cleanupUndo: () => http<{ restored: number }>("/cleanup/undo", { method: "POST", body: "{}" }),
   inProgress: () => sharedGet<{ videos: Video[] }>("in-progress", "/in-progress"),
+  liveChat: (videoId: string, continuation?: string | null) =>
+    http<LiveChatResponse>(`/videos/${encodeURIComponent(videoId)}/live-chat`, {
+      method: "POST",
+      body: JSON.stringify(continuation ? { continuation } : {}),
+    }),
   youtubeSearch: (q: string) => http<{ results: SearchResult[]; channels: ChannelSearchResult[]; downloads_allowed?: boolean; downloads_enabled?: boolean; restricted?: boolean }>(`/search/youtube?q=${encodeURIComponent(q)}`),
   searchProviders: () => http<{ providers: SearchProviderDescription[] }>("/search/providers"),
   dailymotionContinue: () => http<{
@@ -221,7 +227,7 @@ export const api = {
       `/search/suggest?q=${encodeURIComponent(q)}&hl=${encodeURIComponent(language)}`,
       { signal },
     ),
-  plugins: () => sharedGet<{ plugins: PluginManifest[] }>("plugins", "/plugins"),
+  plugins: (options?: { fresh?: boolean }) => pageGet<{ plugins: PluginManifest[] }>("plugins", "/plugins", options),
   updatePlugin: (id: string, enabled: boolean) =>
     http<{ plugins: PluginManifest[] }>(`/plugins/${id}`, { method: "PUT", body: JSON.stringify({ enabled }) }),
   pluginSettings: (id: string) =>
@@ -269,6 +275,12 @@ export const api = {
   removeDownloadCookies: () => http<DownloadCookieHealth>("/downloads/cookies", { method: "DELETE" }),
   downloads: (scope: "mine" | "all" = "mine") => http<DownloadsResponse>(`/downloads${scope === "all" ? "?scope=all" : ""}`),
   cancelDownloadQueue: () => http<{ ok: true; cancelled: number }>("/downloads/queue", { method: "DELETE" }),
+  removedDownloads: () => http<{ items: RemovedDownload[]; can_manage: boolean }>("/downloads/removed"),
+  forgetRemovedDownloads: (videoIds?: string[]) => http<{ forgotten: number }>("/downloads/removed/forget", { method: "POST", body: JSON.stringify({ video_ids: videoIds }) }),
+  previewDownloadRename: (template: string) => http<{ changes: number }>("/downloads/files/rename-preview", { method: "POST", body: JSON.stringify({ template }) }),
+  renameDownloadFiles: () => http<{ renamed: number; failed: number }>("/downloads/files/rename", { method: "POST", body: "{}" }),
+  castTicket: (id: string) => http<{ preparing: true } | { ticket: string; url: string; content_type: "hls" | "progressive" }>(`/videos/${id}/cast-ticket`, { method: "POST", body: "{}" }),
+  revokeCastTicket: (id: string, ticket: string) => http<{ ok: true }>(`/videos/${id}/cast-ticket`, { method: "DELETE", body: JSON.stringify({ ticket }) }),
   downloadSummary: () => sharedGet<DownloadSummary>("downloads-summary", "/downloads/summary"),
   downloadConfig: () => sharedGet<DownloadConfigResponse>("downloads-config", "/downloads/config"),
   updateDownloadConfig: (patch: { enabled?: boolean; settings?: Record<string, DownloadSettingValue> }) =>
@@ -287,7 +299,7 @@ export const api = {
   videoDownload: (id: string) =>
     http<{ download: VideoDownload | null; progress: { percent: number; total_bytes: number | null; speed: string | null } | null }>(`/videos/${id}/download`),
   removeDownload: (id: string, profileId?: number) =>
-    http<{ ok: true }>(`/videos/${id}/download${profileId ? `?profile_id=${profileId}` : ""}`, { method: "DELETE" }),
+    http<{ ok: true; queue: { status: Video["status"]; bucket: Bucket | null } | null }>(`/videos/${id}/download${profileId ? `?profile_id=${profileId}` : ""}`, { method: "DELETE" }),
   pinDownload: (id: string, pinned: boolean, profileId?: number) =>
     http<{ ok: true; download: VideoDownload | null }>(`/videos/${id}/download/pin${profileId ? `?profile_id=${profileId}` : ""}`, { method: "PUT", body: JSON.stringify({ pinned }) }),
   streamUrl: (id: string) => `/api/videos/${id}/stream`,
@@ -298,7 +310,8 @@ export const api = {
   directStreamUrl: (id: string) => `/api/videos/${id}/direct-stream`,
   liveAudioUrl: (id: string) => `/api/videos/${id}/audio-live/index.m3u8`,
   retryAudio: (id: string) => http<{ ok: true; live: boolean }>(`/videos/${id}/audio/retry`, { method: "POST", body: "{}" }),
-  videoSubtitles: (id: string) => http<{ subtitles: VideoSubtitle[]; available: AvailableSubtitle[] }>(`/videos/${id}/subtitles`),
+  videoSubtitles: (id: string, refresh = false) => http<{ subtitles: VideoSubtitle[]; available: AvailableSubtitle[] }>(`/videos/${id}/subtitles${refresh ? "?refresh=1" : ""}`),
+  downloadVideoSubtitles: (id: string) => http<{ subtitles: VideoSubtitle[] }>(`/videos/${id}/subtitles/download`, { method: "POST", body: "{}" }),
   videoTranscript: (id: string, language: string) =>
     http<{ language: string; transcript: string }>(`/videos/${id}/transcript`, { method: "POST", body: JSON.stringify({ language }) }),
   downloadFileUrl: (id: string) => `/api/videos/${id}/file`,
@@ -316,6 +329,7 @@ export const api = {
   removeExternal: (id: string) => http<{ deleted: number }>(`/external/${id}`, { method: "DELETE" }),
   logs: (limit = 300) => http<AppLogs>(`/logs?limit=${limit}`),
   logsStream: (limit = 300) => new EventSource(`/api/logs/stream?limit=${limit}`),
+  youtubeTraffic: () => http<YouTubeTrafficSnapshot>("/youtube/traffic"),
   version: () => http<AppVersion>("/version"),
   changelog: async (version?: string) => {
     const suffix = version ? `?version=${encodeURIComponent(version)}` : "";
@@ -323,6 +337,7 @@ export const api = {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return response.json() as Promise<AppChangelog>;
   },
+  securityUpdate: () => http<{ release: { version: string; name: string; url: string } | null }>("/updates/security"),
   checkUpdates: () => http<UpdateCheck>("/updates/check", { method: "POST", body: "{}" }),
   notifications: () => sharedGet<{ notifications: AppNotification[]; unread: number }>("notifications", "/notifications"),
   readNotification: (id: number) => http<{ ok: true }>(`/notifications/${id}/read`, { method: "POST", body: "{}" }),
@@ -340,8 +355,9 @@ export const api = {
   video: (id: string) => sharedGet<{ video: Video; related: Video[]; related_external?: SearchResult[]; related_pending?: boolean; downloads_allowed?: boolean; downloads_enabled?: boolean }>(`video:${id}`, `/videos/${id}`),
   videoSuggestions: (id: string, refresh = false) =>
     http<{ suggestions: SearchResult[]; downloads_allowed?: boolean; downloads_enabled?: boolean }>(`/videos/${id}/suggestions${refresh ? "?refresh=1" : ""}`),
-  videoComments: (id: string, sort: VideoCommentSort = "top", refresh = false) =>
-    http<VideoCommentsResponse>(`/videos/${id}/comments?sort=${sort}${refresh ? "&refresh=1" : ""}`),
+  /** `limit` overrides the profile's comment count; "Load more" asks for a larger one. */
+  videoComments: (id: string, sort: VideoCommentSort = "top", refresh = false, limit?: number) =>
+    http<VideoCommentsResponse>(`/videos/${id}/comments?sort=${sort}${refresh ? "&refresh=1" : ""}${limit ? `&limit=${limit}` : ""}`),
   watchlist: () => sharedGet<{ videos: Video[] }>("watchlist", "/watchlist"),
   archive: (page = 0) => http<{ videos: Video[] }>(`/archive?page=${page}`),
   history: (page = 0) => http<{ videos: Video[]; page: number; has_more: boolean }>(`/history?page=${page}`),
@@ -389,6 +405,7 @@ export const api = {
   untagVideo: (id: string, tagId: number) =>
     http(`/videos/${id}/tags/${tagId}`, { method: "DELETE" }),
   channels: () => sharedGet<{ channels: Channel[]; instance_has_data: boolean }>("channels", "/channels"),
+  subscriptionState: () => sharedGet<{ has_subscriptions: boolean; instance_has_data: boolean }>("channels-subscription-state", "/channels/subscription-state"),
   channel: (id: string) => http<{ channel: Channel }>(`/channels/${id}`),
   recentChannels: () => sharedGet<{ channels: (Channel & { latest_thumbnail: string | null; latest_video_id: string | null; watched: number; watch_position: number | null; watch_duration: number | null })[] }>("channels-recent", "/channels/recent"),
   topChannels: () => sharedGet<{ channels: (Channel & { watch_count: number; is_live: number })[] }>("channels-top", "/channels/top"),
@@ -403,6 +420,11 @@ export const api = {
   startChannelSync: (channelIds: string[]) => http<{ job: ChannelSyncJob }>("/channels/sync", { method: "POST", body: JSON.stringify({ channel_ids: channelIds }) }),
   addChannel: (url: string, customName?: string) =>
     http<{ channel_id: string; title: string }>("/channels", { method: "POST", body: JSON.stringify({ url, custom_name: customName || undefined }) }),
+  createLocalChannel: (folder: string, name: string) =>
+    http<{ channel_id: string; title: string }>("/local-channels", { method: "POST", body: JSON.stringify({ folder, name }) }),
+  localChannel: (id: string) => http<{ folder_path: string; last_scanned_at: string | null }>(`/local-channels/${encodeURIComponent(id)}`),
+  scanLocalChannel: (id: string) =>
+    http<{ added: number; removed: number; count: number }>(`/local-channels/${encodeURIComponent(id)}/scan`, { method: "POST", body: "{}" }),
   renameChannel: (id: string, customTitle: string | null) =>
     http<{ channel: Channel }>(`/channels/${id}/name`, { method: "PUT", body: JSON.stringify({ custom_title: customTitle }) }),
   setChannelStatus: (id: string, status: ChannelManualStatus) =>
@@ -412,6 +434,8 @@ export const api = {
     http(`/channels/${id}/tags`, { method: "POST", body: JSON.stringify({ tag_id }) }),
   untagChannel: (id: string, tagId: number) =>
     http(`/channels/${id}/tags/${tagId}`, { method: "DELETE" }),
+  bulkTagChannels: (channelIds: string[], tagIds: number[], operation: "add" | "remove") =>
+    http<{ ok: true }>("/channels/tags/bulk", { method: "POST", body: JSON.stringify({ channel_ids: channelIds, tag_ids: tagIds, operation }) }),
   importFile: (file: File) => {
     const fd = new FormData();
     fd.append("file", file);
@@ -443,8 +467,8 @@ export const api = {
     http<{ rule: FilterRule }>(`/filter-rules/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
   removeFilterRule: (id: number) => http(`/filter-rules/${id}`, { method: "DELETE" }),
   refresh: () => http<{ channels: number; added: number; errors: string[] }>("/refresh", { method: "POST" }),
-  settings: () => sharedGet<{ settings: AppSettings; settings_meta: { timezone_locked: boolean } }>("settings", "/settings"),
-  bootstrapSettings: () => sharedGet<{ settings: AppSettings; settings_meta: { timezone_locked: boolean } }>("bootstrap-settings", "/settings", { suppressAuthenticationNavigation: true }),
+  settings: (options?: { fresh?: boolean }) => pageGet<{ settings: AppSettings; settings_meta: { timezone_locked: boolean } }>("settings", "/settings", options),
+  bootstrapSettings: (options?: { fresh?: boolean }) => pageGet<{ settings: AppSettings; settings_meta: { timezone_locked: boolean } }>("settings", "/settings", { ...options, suppressAuthenticationNavigation: true }),
   updateSettings: (s: Partial<AppSettings>) =>
     http("/settings", { method: "PUT", body: JSON.stringify(s) }),
   childLock: () => sharedGet<{ child_lock: ChildLockStatus }>("child-lock", "/child-lock"),
@@ -532,8 +556,6 @@ export const api = {
     http<{ playlist: UserPlaylist }>("/playlists/from-session-queue", { method: "POST", body: JSON.stringify(p) }),
   // The whole order, not a move: a move only means something against the list
   // the reader was looking at, and that list can have changed in another tab.
-  reorderUserPlaylist: (id: number, videoIds: string[]) =>
-    http<{ video_ids: string[] }>(`/playlists/${id}/order`, { method: "PUT", body: JSON.stringify({ video_ids: videoIds }) }),
   updateUserPlaylist: (id: number, p: Partial<Pick<UserPlaylist, "name" | "icon" | "sort_order" | "offline_policy" | "download_quality">>) =>
     http<{ playlist: UserPlaylist }>(`/playlists/${id}`, { method: "PUT", body: JSON.stringify(p) }),
   deleteUserPlaylist: (id: number) => http(`/playlists/${id}`, { method: "DELETE" }),
@@ -543,6 +565,8 @@ export const api = {
     http(`/playlists/${id}/videos`, { method: "POST", body: JSON.stringify({ video_id }) }),
   removeVideoFromUserPlaylist: (id: number, videoId: string) =>
     http(`/playlists/${id}/videos/${videoId}`, { method: "DELETE" }),
+  reorderUserPlaylist: (id: number, video_ids: string[]) =>
+    http<{ video_ids: string[] }>(`/playlists/${id}/videos/order`, { method: "PUT", body: JSON.stringify({ video_ids }) }),
   userPlaylistRules: (id: number) => http<{ rules: UserPlaylistRule[] }>(`/playlists/${id}/rules`),
   addUserPlaylistRule: (id: number, r: { pattern: string; match_type: string; field: string }) =>
     http<{ rule: UserPlaylistRule; matched: number }>(`/playlists/${id}/rules`, { method: "POST", body: JSON.stringify(r) }),
@@ -580,7 +604,7 @@ export const api = {
   resetProfilePin: (id: number) => http<{ profile: Profile }>(`/profiles/${id}/reset-pin`, { method: "POST" }),
 
   // ---------- child profiles (time limits & requests) ----------
-  childStatus: () => sharedGet<ChildStatus>("child-status", "/child/status"),
+  childStatus: (options?: { fresh?: boolean }) => pageGet<ChildStatus>("child-status", "/child/status", options),
   childNowWatching: () => http<{ watching: ChildNowWatching[] }>("/child/now-watching"),
   stopChildWatching: (userId: number) =>
     http<{ ok: boolean }>(`/child/now-watching/${userId}/stop`, { method: "POST" }),
@@ -600,7 +624,7 @@ export const api = {
   config: () => sharedGet<{ app_url: string }>("config", "/config"),
   // ---------- authentication ----------
   ...devicePairingApi,
-  authStatus: () => sharedGet<AuthStatus>("auth-status", "/auth/status"),
+  authStatus: (options?: { fresh?: boolean }) => pageGet<AuthStatus>("auth-status", "/auth/status", options),
   passwordLogin: (username: string, password: string) =>
     http<{ ok: true; active_id?: number }>("/auth/password/login", { method: "POST", body: JSON.stringify({ username, password }) }),
   passkeyLoginOptions: () => http<{ options: any; flowId: string }>("/auth/passkey/login/options", { method: "POST", body: "{}" }),

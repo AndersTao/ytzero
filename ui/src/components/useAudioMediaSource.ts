@@ -4,12 +4,16 @@ import { useMediaRelease } from "./useMediaRelease";
 
 export function useAudioMediaSource({
   audioRef,
+  autoplay,
+  hasPlayed,
   live,
   onFatalError,
   playlistSrc,
   progressiveSrc,
 }: {
   audioRef: RefObject<HTMLAudioElement | null>;
+  autoplay: boolean;
+  hasPlayed: () => boolean;
   live: boolean;
   onFatalError: () => void;
   playlistSrc: string;
@@ -27,7 +31,7 @@ export function useAudioMediaSource({
     let networkRecoveryUsed = false;
     let mediaRecoveryUsed = false;
 
-    const tryPlay = () => { void audio.play().catch(() => {}); };
+    const tryPlay = () => { if (autoplay || hasPlayed()) void audio.play().catch(() => {}); };
     const fatal = () => { if (!cancelled) onFatalError(); };
     const attachProgressive = (): boolean => {
       if (live || !progressiveSrc || cancelled) return false;
@@ -95,7 +99,7 @@ export function useAudioMediaSource({
       instance.attachMedia(audioRef.current);
       instance.on(Hls.Events.MANIFEST_PARSED, () => {
         sourceReady = true;
-        void audioRef.current?.play().catch(() => {});
+        tryPlay();
       });
       instance.on(Hls.Events.ERROR, (_event, data) => {
         if (!data.fatal || cancelled) return;
@@ -120,14 +124,7 @@ export function useAudioMediaSource({
       if (!cancelled && !attachProgressive()) fatal();
     });
 
-    return () => {
-      cancelled = true;
-      hls?.destroy();
-      audio.removeEventListener("loadedmetadata", onLoadedMetadata);
-      audio.removeEventListener("error", onMediaError);
-      audio.pause();
-      audio.removeAttribute("src");
-      audio.load();
-    };
-  }, [audioRef, live, onFatalError, playlistSrc, progressiveSrc]);
+    const cleanup = () => { hls?.destroy(); detach(); };
+    return cleanup;
+  }, [audioRef, autoplay, hasPlayed, live, onFatalError, playlistSrc, progressiveSrc]);
 }

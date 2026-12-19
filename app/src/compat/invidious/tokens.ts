@@ -1,143 +1,110 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { database } from "../../database";
 import { log } from "../../logger";
-import { mediaSecret } from "./media";
+import { authenticateEarlierToken, earlierTokenHash, isEarlierToken, listEarlierTokens, renameEarlierToken, revokeEarlierToken } from "../earlierClientTokens";
 
 /**
- * How a client proves whose library it is asking about.
+ * Per-profile client tokens for third-party apps.
  *
- * The dialect authenticates the way Invidious does: a form post of an email
- * and a password, answered with a session cookie the client sends back. Here
- * the email is the profile's name and the password is a token generated for
- * it — nobody's real password crosses the wire, and a token can be revoked
- * without touching the account it belongs to.
- *
- * The token is also the cookie. Invidious's `SID` is a bearer credential
- * already, so minting a second one to stand for the first would be a second
- * thing to expire, revoke and store for no gain: revoking a token turns away
- * every device holding it, at once. A profile holds one per app or device,
- * each under its own name, so revoking one leaves the others signed in.
- *
- * What is stored is a keyed hash. The key is the one that signs media links,
- * so a stolen database yields neither playable links nor usable tokens, and
- * the hash is deterministic — which is what lets a presented token find its
- * profile without trying every profile in turn.
+ * A token is generated for one profile, returned once in the creation
+ * response, and stored only as a SHA-256 digest. It carries 256 random bits, so
+ * a digest lookup is both sufficient and constant-time with respect to the
+ * secret. Tokens are individually revocable and never appear in logs, settings,
+ * backups or later responses.
  */
-const PREFIX = "ytz_";
-
-export function looksLikeToken(value: string | undefined | null): boolean {
-  return typeof value === "string" && /^ytz_[0-9a-f]{64}$/.test(value);
-}
-
-async function hashOf(token: string): Promise<string> {
-  return createHmac("sha256", await mediaSecret()).update(token).digest("hex");
-}
-
-/** How many a profile may hold at once: one per app or device is a handful. */
+export const TOKEN_PATTERN = /^ytz_[0-9a-f]{64}$/;
 export const MAX_TOKENS_PER_PROFILE = 20;
-const NAME_LIMIT = 80;
+export const MAX_TOKEN_LABEL_LENGTH = 60;
+const LAST_USED_GRANULARITY_MS = 60_000;
 
-function cleanName(name: unknown): string {
-  return typeof name === "string" ? name.trim().replace(/\s+/g, " ").slice(0, NAME_LIMIT) : "";
+export interface ClientTokenSummary {
+  id: string;
+  label: string;
+  created_at: string;
+  last_used_at: string | null;
 }
 
-/** A new token for this profile, beside the ones it has. Shown once, never again. */
-export async function mintToken(userId: number, name: unknown = ""): Promise<{ id: number; token: string }> {
-  const token = PREFIX + randomBytes(32).toString("hex");
-  const row = await database
-    .prepare("INSERT INTO client_tokens (user_id, name, token_hash) VALUES (?, ?, ?) RETURNING id")
-    .get(userId, cleanName(name), await hashOf(token)) as { id: number };
-  log.info("invidious.token_minted", { userId, tokenId: row.id });
-  return { id: Number(row.id), token };
+export class ClientTokenError extends Error {
+  constructor(readonly status: 400 | 409, message: string) {
+    super(message);
+  }
 }
 
-/** How many tokens the profile holds now. */
-export async function tokenCount(userId: number): Promise<number> {
-  const row = await database.prepare("SELECT COUNT(*) AS n FROM client_tokens WHERE user_id = ?").get(userId) as { n: number };
-  return Number(row.n);
+export function looksLikeClientToken(value: unknown): value is string {
+  return typeof value === "string" && TOKEN_PATTERN.test(value);
 }
 
-/** Signs out every app holding this one token; the profile's others go on working. */
-export async function revokeToken(userId: number, tokenId: number): Promise<boolean> {
-  const result = await database.prepare("DELETE FROM client_tokens WHERE id = ? AND user_id = ?").run(tokenId, userId);
-  log.info("invidious.token_revoked", { userId, tokenId });
-  return result.changes > 0;
+export function hashClientToken(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
 }
 
-export async function renameToken(userId: number, tokenId: number, name: unknown): Promise<boolean> {
-  const result = await database.prepare("UPDATE client_tokens SET name = ? WHERE id = ? AND user_id = ?").run(cleanName(name), tokenId, userId);
-  return result.changes > 0;
+function timestamp(now = Date.now()): string {
+  return new Date(now).toISOString().slice(0, 19).replace("T", " ");
 }
 
-export interface TokenState {
-  id: number;
-  name: string;
-  createdAt: string;
-  lastUsedAt: string | null;
+export async function listClientTokens(userId: number): Promise<ClientTokenSummary[]> {
+  const tokens = await database.prepare(
+    "SELECT id, label, created_at, last_used_at FROM invidious_client_tokens WHERE user_id = ? ORDER BY created_at DESC, id",
+  ).all<ClientTokenSummary>(userId);
+  return [...tokens, ...await listEarlierTokens(userId)];
 }
 
-/** What the settings screen can say about a profile's tokens, never the tokens. Newest first. */
-export async function tokenStates(userId: number): Promise<TokenState[]> {
-  const rows = await database
-    .prepare("SELECT id, name, created_at, last_used_at FROM client_tokens WHERE user_id = ? ORDER BY created_at DESC, id DESC")
-    .all(userId) as { id: number; name: string; created_at: string; last_used_at: string | null }[];
-  return rows.map((row) => ({ id: Number(row.id), name: row.name, createdAt: row.created_at, lastUsedAt: row.last_used_at }));
+function cleanLabel(label: unknown): string {
+  return typeof label === "string" ? label.trim().replace(/\s+/g, " ").slice(0, MAX_TOKEN_LABEL_LENGTH) : "";
+}
+
+/** Generates a token. The returned secret exists nowhere else and is never retrievable again. */
+export async function createClientToken(userId: number, label: unknown): Promise<ClientTokenSummary & { token: string }> {
+  const cleaned = cleanLabel(label);
+  const count = await database.prepare("SELECT COUNT(*) AS count FROM invidious_client_tokens WHERE user_id = ?")
+    .get<{ count: number }>(userId);
+  if (Number(count?.count ?? 0) >= MAX_TOKENS_PER_PROFILE) throw new ClientTokenError(409, "token limit reached");
+  const token = `ytz_${randomBytes(32).toString("hex")}`;
+  const id = randomUUID();
+  const createdAt = timestamp();
+  await database.prepare(
+    "INSERT INTO invidious_client_tokens (id, user_id, label, token_hash, created_at) VALUES (?, ?, ?, ?, ?)",
+  ).run(id, userId, cleaned, hashClientToken(token), createdAt);
+  log.info("invidious.token_created", { userId, tokenId: id });
+  return { id, label: cleaned, created_at: createdAt, last_used_at: null, token };
+}
+
+export async function renameClientToken(userId: number, id: string, label: unknown): Promise<boolean> {
+  if (isEarlierToken(id)) return renameEarlierToken(userId, id, cleanLabel(label));
+  return (await database.prepare("UPDATE invidious_client_tokens SET label = ? WHERE id = ? AND user_id = ?").run(cleanLabel(label), id, userId)).changes > 0;
 }
 
 /** A short, stable mark of which token this is, for the sign-ins made with it. */
-export async function tokenStamp(token: string): Promise<string> {
-  return (await hashOf(token)).slice(0, 16);
+export async function clientTokenStamps(token: string): Promise<string[]> {
+  return [hashClientToken(token), await earlierTokenHash(token)].map((hash) => hash.slice(0, 16));
 }
 
 /** Whether the profile still holds the token a stamp was taken from. */
-export async function stampStands(userId: number, stamp: string): Promise<boolean> {
+export async function clientTokenStampStands(userId: number, stamp: string): Promise<boolean> {
   if (!/^[0-9a-f]{16}$/.test(stamp)) return false;
-  return Boolean(await database
-    .prepare("SELECT 1 FROM client_tokens WHERE user_id = ? AND substr(token_hash, 1, 16) = ?")
-    .get(userId, stamp));
+  return Boolean(await database.prepare(`
+    SELECT 1 FROM invidious_client_tokens WHERE user_id = ? AND substr(token_hash, 1, 16) = ?
+    UNION ALL SELECT 1 FROM client_tokens WHERE user_id = ? AND substr(token_hash, 1, 16) = ?
+  `).get(userId, stamp, userId, stamp));
 }
 
-/**
- * Whose token this is, or nothing.
- *
- * The comparison is constant-time even though the lookup is by hash: the row
- * is found by the hash of what was presented, and the stored hash is then
- * checked against it, so a partial match cannot be walked towards a whole one.
- */
-export async function profileForToken(token: string | undefined | null): Promise<number | null> {
-  if (!looksLikeToken(token)) return null;
-  const hash = await hashOf(token!);
-  const row = await database
-    .prepare("SELECT id, user_id, token_hash FROM client_tokens WHERE token_hash = ?")
-    .get(hash) as { id: number; user_id: number; token_hash: string } | null;
-  if (!row) return null;
-  const presented = Buffer.from(hash, "hex");
-  const stored = Buffer.from(row.token_hash, "hex");
-  if (presented.length !== stored.length || !timingSafeEqual(presented, stored)) return null;
-  await database
-    .prepare("UPDATE client_tokens SET last_used_at = ? WHERE id = ?")
-    .run(new Date().toISOString().slice(0, 19).replace("T", " "), row.id);
-  return row.user_id;
+export async function revokeClientToken(userId: number, id: string): Promise<boolean> {
+  if (isEarlierToken(id)) return revokeEarlierToken(userId, id);
+  const result = await database.prepare("DELETE FROM invidious_client_tokens WHERE id = ? AND user_id = ?").run(id, userId);
+  if (result.changes > 0) log.info("invidious.token_revoked", { userId, tokenId: id });
+  return result.changes > 0;
 }
 
-/**
- * A profile named and proved in one go.
- *
- * Both halves are checked. A token finds its own profile, so the name adds
- * nothing to the lookup — but it means a token pasted against the wrong
- * profile is refused instead of quietly opening the library it does belong to,
- * which is the mistake somebody sharing an instance would actually make.
- */
-export async function profileForNameAndToken(name: string, token: string): Promise<number | null> {
-  const userId = await profileForToken(token);
-  if (userId === null) return null;
-  const profile = await database.prepare("SELECT name FROM users WHERE id = ?").get(userId) as { name: string } | null;
-  if (!profile || profile.name.toLowerCase() !== name.trim().toLowerCase()) return null;
-  return userId;
-}
-
-/** The `SID` a client sends back on every account request. */
-export function sidFrom(cookieHeader: string | undefined): string | null {
-  const match = cookieHeader?.match(/(?:^|;\s*)SID=([^;]+)/);
-  return match ? decodeURIComponent(match[1]) : null;
+/** The profile a presented token belongs to, or null for anything unknown, malformed or revoked. */
+export async function authenticateClientToken(token: string | null | undefined, now = Date.now()): Promise<number | null> {
+  if (!looksLikeClientToken(token)) return null;
+  const row = await database.prepare("SELECT id, user_id, last_used_at FROM invidious_client_tokens WHERE token_hash = ?")
+    .get<{ id: string; user_id: number; last_used_at: string | null }>(hashClientToken(token));
+  if (!row) return authenticateEarlierToken(token, timestamp(now));
+  const last = row.last_used_at ? Date.parse(`${row.last_used_at.replace(" ", "T")}Z`) : 0;
+  // Recording every request would turn each page of a feed into a write.
+  if (!Number.isFinite(last) || now - last >= LAST_USED_GRANULARITY_MS) {
+    await database.prepare("UPDATE invidious_client_tokens SET last_used_at = ? WHERE id = ?").run(timestamp(now), row.id);
+  }
+  return Number(row.user_id);
 }

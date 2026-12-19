@@ -21,6 +21,8 @@ CREATE TABLE IF NOT EXISTS videos (
   -- this instance translated, which the sources that never translate — the
   -- channel feed, oEmbed — cannot otherwise distinguish.
   title_original TEXT,
+  -- Uploader title from RSS/player/oEmbed, independent of translated display title.
+  uploader_title TEXT,
   description  TEXT NOT NULL DEFAULT '',
   thumbnail    TEXT NOT NULL DEFAULT '',
   published_at TEXT,
@@ -32,6 +34,8 @@ CREATE TABLE IF NOT EXISTS videos (
   bucket       TEXT,
   queued_at    TEXT,
   created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+  -- NULL means embed availability has not yet been checked.
+  embeddable INTEGER CHECK (embeddable IS NULL OR embeddable IN (0, 1)),
   -- Retry metadata for inconclusive YouTube Shorts classification. This is
   -- rebuildable catalog state and is deliberately excluded from portable backup.
   short_check_attempts INTEGER NOT NULL DEFAULT 0,
@@ -39,6 +43,8 @@ CREATE TABLE IF NOT EXISTS videos (
   short_check_next_attempt_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_videos_channel_published ON videos(channel_id, published_at DESC);
+-- Live/upcoming lookups (Live page, channel live badges) would otherwise scan every video.
+CREATE INDEX IF NOT EXISTS idx_videos_live_status ON videos(live_status);
 
 CREATE TABLE IF NOT EXISTS video_creators (
   video_id   TEXT NOT NULL REFERENCES videos(video_id) ON DELETE CASCADE,
@@ -61,6 +67,7 @@ CREATE TABLE IF NOT EXISTS channel_tags (
   tag_id     INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
   PRIMARY KEY (channel_id, tag_id)
 );
+CREATE INDEX IF NOT EXISTS idx_channel_tags_tag ON channel_tags(tag_id, channel_id);
 
 CREATE TABLE IF NOT EXISTS video_tags (
   video_id TEXT NOT NULL REFERENCES videos(video_id) ON DELETE CASCADE,
@@ -69,6 +76,7 @@ CREATE TABLE IF NOT EXISTS video_tags (
   source   TEXT NOT NULL DEFAULT 'manual',
   PRIMARY KEY (video_id, tag_id)
 );
+CREATE INDEX IF NOT EXISTS idx_video_tags_tag ON video_tags(tag_id, video_id);
 
 CREATE TABLE IF NOT EXISTS auto_tag_rules (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -172,6 +180,7 @@ CREATE TABLE IF NOT EXISTS download_rules (
   include_shorts       INTEGER NOT NULL DEFAULT 0,
   include_members_only INTEGER NOT NULL DEFAULT 0,
   min_duration_seconds INTEGER NOT NULL DEFAULT 0,
+  max_duration_seconds INTEGER NOT NULL DEFAULT 0,
   backfill_mode        TEXT NOT NULL DEFAULT 'future' CHECK (backfill_mode IN ('future', 'recent', 'all')),
   lookback_hours       INTEGER NOT NULL DEFAULT 48,
   created_at           TEXT NOT NULL DEFAULT (datetime('now')),

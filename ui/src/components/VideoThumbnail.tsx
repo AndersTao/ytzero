@@ -55,24 +55,24 @@ function PlaybackIndicator({ watched, progress }: { watched: boolean; progress?:
 
 export function VideoThumbnail({
   src,
+  fallbackSrc,
   watched,
   progress,
   variant,
   alt = "",
   loading,
   draggable,
-  fallbackSrc,
   children,
 }: {
   src: string;
+  /** Shown when `src` renders nothing — a replacement that came back empty; the original artwork. */
+  fallbackSrc?: string;
   watched: boolean;
   progress?: number | null;
   variant: VideoThumbnailVariant;
   alt?: string;
   loading?: "eager" | "lazy";
   draggable?: boolean;
-  /** Shown when `src` renders nothing — a replacement that came back empty. */
-  fallbackSrc?: string;
   children?: ReactNode;
 }) {
   const classes = VARIANT_CLASSES[variant];

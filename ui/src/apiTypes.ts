@@ -4,6 +4,7 @@ import type { EmojiSkinTone } from "./emojiSkinTone";
 import type { PlaybackQueueContext } from "./playbackQueue";
 import type { WatchCommentsSetting } from "../../shared/watchComments";
 import type { ChannelOpenSyncMode } from "../../shared/channelSyncModes";
+import type { AudioTrackPreference } from "../../shared/audioTrackPreference";
 export { DEFAULT_PLAYBACK_SPEEDS as PLAYBACK_SPEEDS } from "../../shared/playbackSpeeds";
 export interface Tag {
   id: number;
@@ -28,6 +29,7 @@ export interface Video {
   is_unavailable?: number;
   /** 0 when the uploader forbids playback outside youtube.com; absent when unknown. */
   embeddable?: number | null;
+  local_source?: number;
   live_status: "none" | "upcoming" | "live" | "was_live";
   status: "inbox" | "queued" | "archived";
   bucket: Bucket | null;
@@ -239,6 +241,10 @@ export interface VideoCommentsResponse {
   comments: VideoComment[];
   fetchedAt: string;
   cached: boolean;
+  /** The limit these comments were fetched with; an archived set reports its own size. */
+  limit: number;
+  /** As many comments came back as were asked for, so a larger limit may find more. */
+  hasMore: boolean;
 }
 export type VideoCommentSort = "top" | "new";
 export interface PlaylistVideo {
@@ -285,7 +291,9 @@ export interface AppSettings {
   player_sub_bg: string;
   player_quality: string;
   player_default_source: string;
+  audio_track: AudioTrackPreference;
   player_speed: string;
+  watch_autoplay_on_load: string;
   player_speed_options: string;
   keyboard_seek_seconds: string; keyboard_shortcuts: string;
   enhance_enabled: string;
@@ -310,14 +318,26 @@ export interface AppSettings {
   feed_max_age_unit: string;
   keep_watched_in_feed: string;
   main_show_saved_for_later: string;
+  feed_day_dividers: string;
+  scheduled_progress_placement: string;
   hide_live_from_feed: string;
   watch_show_related: string;
   watch_show_comments: WatchCommentsSetting;
+  watch_comments_limit: string;
   channel_posts_tab: string;
   channel_open_sync: ChannelOpenSyncMode;
   hide_members_only_from_feed: string;
   hide_members_only_on_channel: string;
   watched_style: string;
+  ui_font: string;
+  surface_material: string;
+  surface_tint: string;
+  surface_tint_strength: string;
+  seasonal_theme: string;
+  seasonal_particles: string;
+  seasonal_logo: string;
+  seasonal_theme_hidden: string;
+  seasonal_theme_schedule: string;
   sidebar_nav: string;
   sponsorblock_enabled: string;
   sponsorblock_categories: string;
@@ -407,6 +427,31 @@ export interface SearchResult {
   download_status?: DownloadStatus | null;
   /** The video already has a library row, so acting on it need not import it. */
   in_library?: number;
+}
+export type LiveChatBadge = "owner" | "moderator" | "verified" | "member";
+export type LiveChatMessageKind = "message" | "paid" | "membership" | "system";
+export interface LiveChatMessage {
+  id: string;
+  kind: LiveChatMessageKind;
+  author: string;
+  authorChannelId: string | null;
+  authorAvatar: string | null;
+  badges: LiveChatBadge[];
+  text: string;
+  publishedAt: string | null;
+  amount: string | null;
+}
+export interface LiveChatResponse {
+  available: boolean;
+  messages: LiveChatMessage[];
+  removedMessageIds: string[];
+  removedAuthorIds: string[];
+  replacements: { targetId: string; message: LiveChatMessage }[];
+  /** Token for the next poll; null once the chat cannot be followed further. */
+  continuation: string | null;
+  reason: "unavailable" | "disabled" | "ended" | null;
+  /** Milliseconds to wait before the next poll. */
+  pollAfterMs: number;
 }
 export interface ChannelSearchResult {
   channelId: string;
@@ -531,6 +576,17 @@ export interface DownloadsResponse {
   downloads: DownloadItem[];
 }
 
+export interface RemovedDownload {
+  video_id: string;
+  finished_at: string | null;
+  title: string;
+  thumbnail: string;
+  duration: string | null;
+  is_short: number | null;
+  channel_id: string;
+  channel_title: string;
+}
+
 export interface DownloadSummary {
   enabled: boolean;
   queued: number;
@@ -555,6 +611,7 @@ export interface DownloadRuleInput {
   include_shorts: boolean;
   include_members_only: boolean;
   min_duration_seconds: number;
+  max_duration_seconds: number;
   backfill_mode: "future" | "recent" | "all";
   lookback_hours: number;
 }
@@ -608,6 +665,25 @@ export interface YtdlpConfig {
   update_channel: "stable" | "nightly";
   update_interval_days: 0 | 1 | 3 | 7 | 30;
 }
+export type YouTubeTrafficKind = "rss" | "page" | "api" | "shorts" | "oembed" | "ytdlp";
+export interface YouTubeTrafficTotals { requests: number; interactive: number; background: number; ok: number; refused: number; errors: number }
+export interface YouTubeTrafficSnapshot {
+  now: number;
+  ratePerMinute: number;
+  limits: { min: number; initial: number; max: number };
+  ceiling: { perMinute: number; at: number; expiresAt: number } | null;
+  observedPerMinute: number;
+  backgroundWaiting: number;
+  paused: { retryAt: number } | null;
+  lastRefusalAt: number | null;
+  bucketMs: number;
+  lastHour: YouTubeTrafficTotals;
+  lastDay: YouTubeTrafficTotals;
+  byKind: Record<YouTubeTrafficKind, { requests: number; ok: number; refused: number; errors: number }>;
+  buckets: Array<{ start: number; interactive: number; background: number; ok: number; refused: number; errors: number; waitMs: number; rate: number }>;
+  events: Array<{ at: number; type: "reduced" | "raised"; kind: YouTubeTrafficKind | null; priority: "interactive" | "background" | null; observedPerMinute: number; rateBefore: number; rateAfter: number }>;
+}
+
 export interface YtdlpUpdateResult {
   channel: "stable" | "nightly";
   previous_version: string | null;
@@ -987,6 +1063,10 @@ export interface AppRelease {
   publishedAt: string;
   url: string;
   notes: string[];
+  /** GitHub-flavoured Markdown release description; absent for entries built from commit subjects. */
+  body?: string;
+  /** The release fixes a security issue (`[[security-fix]]` in its description). */
+  securityFix?: boolean;
   current?: boolean;
   available?: boolean;
   upcoming?: boolean;
@@ -1033,54 +1113,24 @@ export interface HouseholdInsights {
   available_profiles: InsightProfileRef[];
   summary: {
     total_seconds: number;
-    daily_average_seconds: number;
-    video_count: number;
-    active_days: number;
-    active_profiles: number;
-    streak_days: number;
     previous_seconds: number;
     change_percent: number | null;
-    favorite_hour: number | null;
-    favorite_weekday: number | null;
+    daily_average_seconds: number;
+    active_day_average_seconds: number;
+    active_days: number;
+    streak_days: number;
+    longest_streak_days: number;
+    videos_started: number;
+    videos_completed: number;
+    average_completion_percent: number;
     sponsorblock_saved_seconds: number;
+    sponsorblock_skips: number;
   };
   daily: { day: string; seconds: number }[];
-  hours: { hour: number; seconds: number }[];
   heatmap: { weekday: number; hours: { hour: number; seconds: number }[] }[];
+  peak: { hour: number | null; weekday: number | null };
   time_of_day: { key: "night" | "morning" | "afternoon" | "evening"; seconds: number }[];
-  content: { key: "regular" | "shorts" | "live"; seconds: number }[];
-  profiles: (InsightProfileRef & {
-    seconds: number;
-    video_count: number;
-    share: number;
-    top_channel: { channel_id: string; title: string; seconds: number } | null;
-    top_tag: { name: string; color: string; seconds: number } | null;
-  })[];
-  channels: {
-    channel_id: string;
-    title: string;
-    thumbnail: string;
-    seconds: number;
-    video_count: number;
-    profile_count: number;
-    profiles: { user_id: number; seconds: number }[];
-  }[];
-  tags: {
-    name: string;
-    color: string;
-    seconds: number;
-    video_count: number;
-    profile_count: number;
-    profiles: { user_id: number; seconds: number }[];
-  }[];
-  tag_rhythms: (InsightProfileRef & {
-    tags: {
-      name: string;
-      seconds: number;
-      peak_hour: number | null;
-      hours: { hour: number; seconds: number }[];
-    }[];
-  })[];
+  content: { key: "regular" | "shorts" | "live"; seconds: number; videos: number }[];
   completion: {
     completed: number;
     in_progress: number;
@@ -1088,25 +1138,35 @@ export interface HouseholdInsights {
     total: number;
     average_percent: number;
   };
-  completion_channels: {
+  lengths: { key: "short" | "medium" | "long" | "marathon"; videos: number; seconds: number; completion_percent: number | null }[];
+  channels: {
     channel_id: string;
     title: string;
     thumbnail: string;
+    seconds: number;
+    share: number;
+    videos: number;
     completed: number;
-    total: number;
-    completion_percent: number;
+    active_days: number;
+    followed: boolean;
   }[];
-  regular_returns: {
-    channels: { channel_id: string; title: string; thumbnail: string; active_days: number; seconds: number }[];
-    tags: { name: string; color: string; active_days: number; seconds: number }[];
+  tags: { name: string; color: string; seconds: number; share: number; peak_hour: number | null }[];
+  subscriptions: {
+    followed_channels: number;
+    watched_channels: number;
+    published_videos: number;
+    watched_published_videos: number;
+    unwatched_channels: { channel_id: string; title: string; thumbnail: string; published: number; last_watched_day: string | null }[];
   };
-  discoveries: {
-    channels: { channel_id: string; title: string; thumbnail: string; first_day: string; seconds: number }[];
-    tags: { name: string; color: string; first_day: string; seconds: number }[];
-  };
-  shared_interests: {
-    channels: { channel_id: string; title: string; thumbnail: string; profile_count: number; seconds: number }[];
-  };
+  planning: { scheduled: number; watched: number; still_planned: number };
+  discoveries: { channel_id: string; title: string; thumbnail: string; first_day: string; seconds: number; followed: boolean }[];
+  profiles: (InsightProfileRef & {
+    seconds: number;
+    share: number;
+    videos: number;
+    top_channel: { channel_id: string; title: string } | null;
+    top_tag: { name: string; color: string } | null;
+  })[];
   sponsorblock_categories: { category: string; seconds: number; skip_count: number }[];
 }
 
@@ -1235,13 +1295,4 @@ export interface ClusterStatus {
   summary: { online: number; workers: number; http: number };
   warnings: Array<"no_background_worker" | "multiple_background_workers" | "mixed_versions">;
   instances: ClusterInstance[];
-}
-
-/** What the settings screen may know about a profile's client token. */
-export interface ClientToken { id: number; name: string; created_at: string; last_used_at: string | null; }
-export interface ClientTokenList {
-  /** Whether this server speaks the dialect at all. */
-  enabled: boolean;
-  limit: number;
-  tokens: ClientToken[];
 }

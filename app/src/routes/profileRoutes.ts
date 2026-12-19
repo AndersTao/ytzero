@@ -2,7 +2,7 @@ import type { Context, Hono } from "hono";
 import { mkdirSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { publishAppEvent } from "../appEvents";
-import { authMethod, hashPassword } from "../auth";
+import { authMethod, hashPassword, mapOidcProfileIdentity } from "../auth";
 import {
   childStatus,
   clearChildLockFailures,
@@ -34,8 +34,10 @@ interface ProfileRouteAccess {
   canDelegateProfileAdmins: () => boolean;
   canManageProfile: (context: ApiContext, profileId: number) => boolean;
   canSwitchProfiles: () => boolean;
+  checkChildLockPin: (actorId: number, pin: unknown) => Promise<"ok" | "invalid" | "throttled">;
   currentUserId: (context: ApiContext) => number;
   hashPin: (pin: string) => Promise<string>;
+  hideOtherProfilesInPicker: () => boolean;
   isAdmin: (context: ApiContext) => boolean;
   isChildLockEnabled: () => boolean;
   isPrimaryUser: (context: ApiContext) => boolean;
@@ -43,15 +45,16 @@ interface ProfileRouteAccess {
   methodLogoutUrl: () => string;
   primaryUserId: () => number;
   profileCookie: (userId: number) => string;
-  verifyChildLockPin: (pin: string) => Promise<boolean>;
 }
 export function registerProfileRoutes(api: Api, access: ProfileRouteAccess): void {
   const {
     canDelegateProfileAdmins,
     canManageProfile,
     canSwitchProfiles,
+    checkChildLockPin,
     currentUserId,
     hashPin,
+    hideOtherProfilesInPicker,
     isAdmin,
     isChildLockEnabled,
     isPrimaryUser,
@@ -59,7 +62,6 @@ export function registerProfileRoutes(api: Api, access: ProfileRouteAccess): voi
     methodLogoutUrl,
     primaryUserId,
     profileCookie,
-    verifyChildLockPin,
   } = access;
 
 // ---------- profiles (multi-user) ----------
@@ -141,9 +143,15 @@ async function serializeProfile(u: UserRow, activeId: number, includeOidcIdentit
 
 api.get("/profiles", async (c) => {
   const activeId = currentUserId(c);
-  const rows = await database.prepare("SELECT * FROM users ORDER BY sort_order ASC, id ASC").all() as UserRow[];
+  const all = await database.prepare("SELECT * FROM users ORDER BY sort_order ASC, id ASC").all() as UserRow[];
   const mapping = oidcProfileMapping();
   const admin = isAdmin(c);
+  // "Hide other profiles" is enforced here, not only in the picker: a profile
+  // sees itself, and a parent additionally sees the child profiles it supervises.
+  const callerIsChild = all.find((u) => u.id === activeId)?.is_child === 1;
+  const rows = admin || !hideOtherProfilesInPicker()
+    ? all
+    : all.filter((u) => u.id === activeId || (u.is_child === 1 && !callerIsChild));
   return c.json({
     profiles: await Promise.all(rows.map((u) => serializeProfile(u, activeId, admin && mapping.mapped))),
     active_id: activeId,
@@ -156,7 +164,7 @@ api.get("/profiles", async (c) => {
 api.put("/profiles/visibility", async (c) => {
   if (!isAdmin(c)) return c.json({ error: "admin only" }, 403);
   if (authMethod() === "none" || authMethod() === "shared") return c.json({ error: "profile visibility requires authenticated profiles" }, 409);
-  const body = await c.req.json().catch(() => ({}));
+  const body = await c.req.json<Record<string, any>>().catch((): Record<string, any> => ({}));
   if (typeof body.hide_other_profiles !== "boolean") return c.json({ error: "hide_other_profiles must be a boolean" }, 400);
   await setSetting("auth_hide_other_profiles", body.hide_other_profiles ? "1" : "0");
   return c.json({ ok: true });
@@ -170,7 +178,7 @@ api.put("/profiles/:id/admin", async (c) => {
   const profile = await database.prepare("SELECT * FROM users WHERE id = ?").get(id) as UserRow | null;
   if (!profile) return c.json({ error: "not found" }, 404);
   if (profile.is_child === 1) return c.json({ error: "a child profile cannot be an administrator" }, 400);
-  const body = await c.req.json().catch(() => ({}));
+  const body = await c.req.json<Record<string, any>>().catch((): Record<string, any> => ({}));
   if (typeof body.is_admin !== "boolean") return c.json({ error: "is_admin must be a boolean" }, 400);
   // Promotion requires a profile-bound identity. Revocation remains available
   // after authentication changes so the primary owner can remove stale admins.
@@ -182,7 +190,7 @@ api.put("/profiles/:id/admin", async (c) => {
 });
 
 api.post("/profiles", async (c) => {
-  const { name, avatar_color, pin, oidc_identity, is_child } = await c.req.json().catch(() => ({}));
+  const { name, avatar_color, pin, oidc_identity, is_child } = await c.req.json<Record<string, any>>().catch((): Record<string, any> => ({}));
   if (!name?.trim()) return c.json({ error: "name required" }, 400);
   if (pin !== undefined && pin !== null && pin !== "" && !isSixDigitPin(pin)) {
     return c.json({ error: "PIN must have 6 digits" }, 400);
@@ -224,7 +232,7 @@ api.patch("/profiles/:id", async (c) => {
   if (!current) return c.json({ error: "not found" }, 404);
   // Only the owner or an administrator may edit a profile at all.
   if (!canManageProfile(c, id)) return c.json({ error: "not allowed" }, 403);
-  const body = await c.req.json().catch(() => ({}));
+  const body = await c.req.json<Record<string, any>>().catch((): Record<string, any> => ({}));
   if (body.name !== undefined) {
     if (!String(body.name).trim()) return c.json({ error: "name required" }, 400);
     const nextName = String(body.name).trim();
@@ -247,7 +255,7 @@ api.patch("/profiles/:id", async (c) => {
     if (!identity) return c.json({ error: `${mapping.claim} identity required` }, 400);
     if (!validOidcIdentity(identity, mapping.claim)) return c.json({ error: `invalid ${mapping.claim} identity` }, 400);
     if (await oidcIdentityExists(identity, mapping.claim, id)) return c.json({ error: "OIDC identity is already assigned" }, 409);
-    await database.prepare("UPDATE users SET oidc_subject = ? WHERE id = ?").run(identity, id);
+    await mapOidcProfileIdentity(id, identity);
   }
   // is_child: admin-only, so a child profile can never unmark itself. The
   // primary profile is the household admin and cannot be a child profile.
@@ -313,10 +321,12 @@ api.delete("/profiles/:id", async (c) => {
   // profile without requiring that person to sign in first.
   const deletingOwnProfile = currentUserId(c) === id;
   if (!deletingOwnProfile && !isAdmin(c)) return c.json({ error: "not allowed" }, 403);
+  // Removing a child profile removes its restrictions with it, so that is never the child's own call.
+  if (deletingOwnProfile && user.is_child === 1 && !isAdmin(c)) return c.json({ error: "a child profile can only be removed by an administrator" }, 403);
   // A PIN confirms self-deletion. Admin deletion is already authorized by the
   // admin session (and by the settings lock when one is enabled).
   if (user.pin_hash && deletingOwnProfile) {
-    const { pin } = await c.req.json().catch(() => ({}));
+    const { pin } = await c.req.json<Record<string, any>>().catch((): Record<string, any> => ({}));
     if (!isSixDigitPin(pin) || !(await Bun.password.verify(pin, user.pin_hash))) {
       return c.json({ error: "invalid PIN" }, 401);
     }
@@ -415,7 +425,7 @@ api.post("/profiles/switch", async (c) => {
   if (!canSwitchProfiles()) {
     return c.json({ requires_relogin: true, logout_url: methodLogoutUrl() });
   }
-  const { id, pin, child_lock_pin } = await c.req.json().catch(() => ({}));
+  const { id, pin, child_lock_pin } = await c.req.json<Record<string, any>>().catch((): Record<string, any> => ({}));
   const user = await database.prepare("SELECT * FROM users WHERE id = ?").get(Number(id)) as UserRow | null;
   if (!user) return c.json({ error: "not found" }, 404);
   // Leaving a child profile always requires the app-wide child lock PIN (the
@@ -423,7 +433,9 @@ api.post("/profiles/switch", async (c) => {
   // Three wrong attempts lock the child profile.
   const current = await database.prepare("SELECT * FROM users WHERE id = ?").get(currentUserId(c)) as UserRow | null;
   if (current && current.id !== user.id && current.is_child === 1 && isChildLockEnabled()) {
-    if (isPinLocked(current.id) || !isSixDigitPin(child_lock_pin) || !(await verifyChildLockPin(child_lock_pin))) {
+    const childLockPin = isPinLocked(current.id) ? "invalid" : await checkChildLockPin(current.id, child_lock_pin);
+    if (childLockPin === "throttled") return c.json({ error: "too many attempts", code: "pin_throttled" }, 429);
+    if (childLockPin !== "ok") {
       await registerChildLockFailure(current.id);
       publishAppEvent("child-status");
       publishAppEvent("child-watching");

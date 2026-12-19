@@ -1,5 +1,6 @@
 import { normalizeChannelSyncMode, type ChannelSyncMode } from "../../shared/channelSyncModes";
 import { isYouTubeRateLimitError } from "./youtubeRateLimit";
+import { runAsBackgroundYouTubeTraffic } from "./youtubeTraffic";
 
 export type ChannelSyncJobStatus = "running" | "completed" | "halted";
 export type ChannelSyncItemStatus = "pending" | "running" | "completed" | "failed" | "skipped";
@@ -72,7 +73,9 @@ export function createChannelSyncJobManager(dependencies: ChannelSyncJobDependen
   const latestByUser = new Map<number, ChannelSyncJob>();
   const activeByUser = new Map<number, ChannelSyncJob>();
   const activeRuns = new Set<Promise<void>>();
-  let sequence = 0;
+  // Revisions must keep rising across restarts: a client holding a pre-restart
+  // job would otherwise ignore every new snapshot and show "Syncing" forever.
+  let sequence = now().getTime();
 
   const changed = (job: ChannelSyncJob) => {
     job.revision++;
@@ -160,7 +163,7 @@ export function createChannelSyncJobManager(dependencies: ChannelSyncJobDependen
   };
 
   return {
-    start(userId: number, targets: readonly ChannelSyncJobTarget[]): ChannelSyncJob {
+    start(userId: number, targets: readonly ChannelSyncJobTarget[], options: { interactive?: boolean } = {}): ChannelSyncJob {
       if (targets.length === 0) throw new Error("at least one channel is required");
 
       const seen = new Set<string>();
@@ -215,7 +218,9 @@ export function createChannelSyncJobManager(dependencies: ChannelSyncJobDependen
       dependencies.publishBusy?.();
       let activeRun!: Promise<void>;
       activeRun = Promise.resolve()
-        .then(() => run(job))
+        // A batch can span hundreds of channels: pace it like scheduled work.
+        // A channel the viewer asked for directly counts as a manual action.
+        .then(() => options.interactive ? run(job) : runAsBackgroundYouTubeTraffic(() => run(job)))
         .finally(() => {
           if (activeByUser.get(userId)?.id === job.id) activeByUser.delete(userId);
           activeRuns.delete(activeRun);

@@ -1,15 +1,14 @@
 import type { Context, Hono } from "hono";
-import { createReadStream, existsSync, statSync } from "node:fs";
-import { Readable } from "node:stream";
+import { existsSync, statSync } from "node:fs";
 import { publishAppEvent } from "../appEvents";
 import { database } from "../database";
 import { getUserSetting } from "../db";
 import { log } from "../logger";
-import { childLocalOnly, isChildUser } from "../childTime";
-import { DOWNLOADS_ADMIN_SETTING_KEYS, downloadCookiesConfigured, downloadSettings, profileDownloadsEnabled, removeDownloadCookies, saveDownloadCookies, setDownloadSettings, setProfileDownloadsEnabled } from "../downloadConfig";
-import { activeDownloadProgress, cancelAllPendingDownloads, downloadStats, downloadStatusSummary, enqueueDownload, ensureMobilePlayback, getDownload, getHlsPlaylist, getHlsResource, getHlsSegment, getDirectVideoResponse, hasHlsSession, invalidateAudioSources, invalidateDirectVideoSources, isSegmentName, listDownloads, listSubtitleFiles, liveStreamEnabled, prioritizeDownload, removeDownload, setDownloadPinned, srtToVtt, ytdlpJavascriptRuntimeStatus, ytdlpStatus } from "../downloader";
+import { childLocalOnly, childStatus, isChildUser } from "../childTime";
+import { DOWNLOADS_ADMIN_SETTING_KEYS, dlSettings, downloadCookiesConfigured, downloadSettings, profileDownloadsEnabled, removeDownloadCookies, saveDownloadCookies, setDownloadSettings, setProfileDownloadsEnabled } from "../downloadConfig";
+import { activeDownloadProgress, cancelAllPendingDownloads, downloadStats, downloadStatusSummary, enqueueDownload, ensureMobilePlayback, fetchSubtitleSidecars, forgetRemovedDownloads, getDirectVideoResponse, getDownload, getHlsPlaylist, getHlsResource, getHlsSegment, hasHlsSession, invalidateAudioSources, invalidateDirectVideoSources, isSegmentName, listDownloads, listRemovedDownloads, listSubtitleFiles, liveStreamEnabled, previewDownloadRename, prioritizeDownload, removeDownload, renameDownloadsToTemplate, setDownloadPinned, srtToVtt, ytdlpJavascriptRuntimeStatus, ytdlpStatus } from "../downloader";
 import { createDownloadRule, deleteDownloadRule, DownloadRuleValidationError, listDownloadRules, previewDownloadRule, updateDownloadRule, type DownloadRuleInput } from "../downloadRules";
-import { availableSubtitlesForVideo, normalizeSubtitleLanguage, subtitleStreamForVideo } from "../subtitleAvailability";
+import { availableSubtitlesForVideo, invalidateSubtitleAvailability, normalizeSubtitleLanguage, subtitleStreamForVideo } from "../subtitleAvailability";
 import { subtitleLanguageLabel } from "../subtitleLanguages";
 import { fetchSubtitleUpstream, proxySubtitleResponse } from "../subtitleUpstream";
 import { configuredTimeZone } from "../timeZone";
@@ -25,6 +24,7 @@ import type { DownloadQuality } from "../downloadSettings";
 import { normalizeLanguage } from "../../../shared/uiLanguages";
 import { resolvePlayerLanguage } from "../../../shared/playerLanguage";
 import { invalidateYouTubeCookieHealth, knownYouTubeCookieRecognition, youtubeCookieHealth } from "../youtubeCookieJar";
+import { isLocalChannelId } from "../localChannels";
 
 type ApiEnvironment = { Variables: { userId: number; sessionAdmin?: boolean; profileAdmin?: boolean } };
 type Api = Hono<ApiEnvironment>;
@@ -97,7 +97,7 @@ api.put("/downloads/config", async (c) => {
     : await downloadSettings(uid, getUserSetting(uid, "language"));
   if (body.settings && Object.hasOwn(body.settings, "quality")) invalidateDirectVideoSources(uid);
   const enabled = await profileDownloadsEnabled(uid);
-  publishAppEvent("downloads", { enabled, config: true, userId: uid });
+  publishAppEvent("downloads");
   return c.json({ can_manage: true, can_manage_admin_settings: isAdmin(c), admin_setting_keys: [...DOWNLOADS_ADMIN_SETTING_KEYS], enabled, ...settings, cookies_configured: downloadCookiesConfigured(uid), time_zone: configuredTimeZone(), ytdlp: { version: await ytdlpStatus(), update_channel: ytdlpUpdateChannel(), update_interval_days: ytdlpUpdateIntervalDays() } });
 });
 
@@ -138,7 +138,7 @@ api.post("/downloads/automation", async (c) => {
   if (await isChildUser(uid)) return c.json({ error: "not allowed" }, 403);
   try {
     const rule = await createDownloadRule(uid, await c.req.json<Partial<DownloadRuleInput>>());
-    publishAppEvent("downloads", { automation: true, ruleId: rule.id });
+    publishAppEvent("downloads");
     return c.json({ rule }, 201);
   } catch (error) {
     if (error instanceof DownloadRuleValidationError) return c.json({ error: error.message }, 400);
@@ -154,7 +154,7 @@ api.put("/downloads/automation/:id", async (c) => {
   try {
     const rule = await updateDownloadRule(uid, id, await c.req.json<Partial<DownloadRuleInput>>());
     if (!rule) return c.json({ error: "not found" }, 404);
-    publishAppEvent("downloads", { automation: true, ruleId: rule.id });
+    publishAppEvent("downloads");
     return c.json({ rule });
   } catch (error) {
     if (error instanceof DownloadRuleValidationError) return c.json({ error: error.message }, 400);
@@ -168,7 +168,7 @@ api.delete("/downloads/automation/:id", async (c) => {
   const id = Number(c.req.param("id"));
   if (!Number.isInteger(id)) return c.json({ error: "invalid rule id" }, 400);
   if (!await deleteDownloadRule(uid, id)) return c.json({ error: "not found" }, 404);
-  publishAppEvent("downloads", { automation: true, ruleId: id });
+  publishAppEvent("downloads");
   return c.json({ ok: true });
 });
 
@@ -252,11 +252,44 @@ api.delete("/downloads/queue", async (c) => {
   return c.json({ ok: true, cancelled: await cancelAllPendingDownloads(currentUserId(c)) });
 });
 
+// Existing files keep their names until the administrator renames them to the
+// saved output template.
+api.post("/downloads/files/rename-preview", async (c) => {
+  if (!isAdmin(c)) return c.json({ error: "administrator setting" }, 403);
+  const { template } = await c.req.json<Record<string, any>>().catch((): Record<string, any> => ({})) as { template?: unknown };
+  if (typeof template !== "string") return c.json({ error: "template required" }, 400);
+  return c.json(await previewDownloadRename(template));
+});
+
+api.post("/downloads/files/rename", async (c) => {
+  if (!isAdmin(c)) return c.json({ error: "administrator setting" }, 403);
+  try {
+    return c.json(await renameDownloadsToTemplate(String((await dlSettings()).output_template)));
+  } catch (error) {
+    return c.json({ error: error instanceof Error ? error.message : String(error) }, 409);
+  }
+});
+
+api.get("/downloads/removed", async (c) => {
+  const uid = currentUserId(c);
+  return c.json({ items: await listRemovedDownloads(uid), can_manage: !await isChildUser(uid) });
+});
+
+api.post("/downloads/removed/forget", async (c) => {
+  const uid = currentUserId(c);
+  if (await isChildUser(uid)) return c.json({ error: "not allowed" }, 403);
+  const { video_ids } = await c.req.json<Record<string, any>>().catch((): Record<string, any> => ({})) as { video_ids?: unknown };
+  if (video_ids !== undefined && (!Array.isArray(video_ids) || video_ids.some((id) => typeof id !== "string"))) return c.json({ error: "invalid video ids" }, 400);
+  return c.json({ forgotten: await forgetRemovedDownloads(uid, video_ids as string[] | undefined) });
+});
+
 api.post("/videos/:id/download", async (c) => {
   if (await isChildUser(currentUserId(c))) return c.json({ error: "not allowed" }, 403);
   const uid = currentUserId(c);
   if (!await profileDownloadsEnabled(uid)) return c.json({ error: "downloads disabled" }, 409);
   const id = c.req.param("id");
+  if (isLocalChannelId(id)) return c.json({ error: "folder-backed media cannot be downloaded" }, 409);
+  if (!validYouTubeVideoId(id)) return c.json({ error: "not found" }, 404);
   try {
     await ensureOnDemandVideo(id, uid);
   } catch (error) {
@@ -269,7 +302,7 @@ api.post("/videos/:id/download", async (c) => {
   if (video.live_status === "live" || video.live_status === "upcoming") {
     return c.json({ error: "live streams cannot be downloaded while they are active" }, 409);
   }
-  const body = await c.req.json().catch(() => ({})) as { priority?: boolean; keep?: boolean; playlist_context?: unknown };
+  const body = await c.req.json<Record<string, any>>().catch((): Record<string, any> => ({})) as { priority?: boolean; keep?: boolean; playlist_context?: unknown };
   if (body.priority) await prioritizeDownload(uid, id);
   else await enqueueDownload(uid, id, "manual", false, false, await playlistDownloadContext(uid, id, body.playlist_context));
   if (body.keep) await setDownloadPinned(uid, id, true);
@@ -279,6 +312,7 @@ api.post("/videos/:id/download", async (c) => {
 // Download state for one video, with live progress while it's the active job.
 api.get("/videos/:id/download", async (c) => {
   const id = c.req.param("id");
+  if (!validYouTubeVideoId(id)) return c.json({ download: null, progress: null });
   const download = await getDownload(currentUserId(c), id);
   const progress = await activeDownloadProgress();
   return c.json({
@@ -292,8 +326,12 @@ api.delete("/videos/:id/download", async (c) => {
   if (await isChildUser(uid)) return c.json({ error: "not allowed" }, 403);
   const requestedProfile = Number(c.req.query("profile_id"));
   const ownerId = Number.isInteger(requestedProfile) && requestedProfile > 0 && isAdmin(c) ? requestedProfile : uid;
-  await removeDownload(ownerId, c.req.param("id"));
-  return c.json({ ok: true });
+  const id = c.req.param("id");
+  if (!validYouTubeVideoId(id)) return c.json({ error: "not found" }, 404);
+  await removeDownload(ownerId, id, { withdrawQueue: true });
+  // The request may have been withdrawn from the user's queue: report where the video stands now.
+  const queue = await database.prepare("SELECT status, bucket FROM user_videos WHERE user_id=? AND video_id=?").get(ownerId, id) as { status: string; bucket: string | null } | null;
+  return c.json({ ok: true, queue });
 });
 
 api.put("/videos/:id/download/pin", async (c) => {
@@ -302,6 +340,7 @@ api.put("/videos/:id/download/pin", async (c) => {
   const { pinned } = await c.req.json() as { pinned?: boolean };
   const requestedProfile = Number(c.req.query("profile_id"));
   const ownerId = Number.isInteger(requestedProfile) && requestedProfile > 0 && isAdmin(c) ? requestedProfile : uid;
+  if (!validYouTubeVideoId(c.req.param("id"))) return c.json({ error: "not found" }, 404);
   await setDownloadPinned(ownerId, c.req.param("id"), !!pinned);
   return c.json({ ok: true, download: await getDownload(ownerId, c.req.param("id")) });
 });
@@ -309,6 +348,8 @@ api.put("/videos/:id/download/pin", async (c) => {
 // Serves the downloaded file to the <video> element. Range support is what
 // makes seeking work, so it's handled explicitly.
 api.get("/videos/:id/stream", async (c) => {
+  if (!validYouTubeVideoId(c.req.param("id"))) return c.json({ error: "not found" }, 404);
+  if ((await childStatus(currentUserId(c))).locked) return c.json({ error: "playback restricted" }, 403);
   const row = await getDownload(currentUserId(c), c.req.param("id"));
   if (!row || row.status !== "done" || !row.path || !existsSync(row.path)) {
     const archived = await tubeArchivistResource(c.req.param("id"), "media", c.req.header("range"), c.req.raw.signal);
@@ -334,10 +375,11 @@ api.get("/videos/:id/stream", async (c) => {
       return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${size}` } });
     }
     end = Math.min(end, size - 1);
-    // File-backed Response slices can lose their bounds after Hono copies the
-    // headers; Bun.file().slice().stream() also stalls real HTTP byte requests.
-    // A bounded fs stream preserves both framing and cancellation in Bun.
-    return new Response(Readable.toWeb(createReadStream(streamPath, { start, end })) as unknown as ReadableStream, {
+    // A file slice lets Bun send bytes from disk at the client's pace; Readable.toWeb()
+    // ignores backpressure in Bun and buffers the whole range (bytes=0- of a multi-GB
+    // video). Middleware must not c.header() after next(): Hono then rebuilds the
+    // response from `res.body`, and Bun drops the slice bounds.
+    return new Response(file.slice(start, end + 1), {
       status: 206,
       headers: {
         "Content-Type": contentType,
@@ -352,6 +394,27 @@ api.get("/videos/:id/stream", async (c) => {
   });
 });
 
+async function directStreamVideo(id: string) {
+  return await database.prepare("SELECT live_status, members_only FROM videos WHERE video_id = ?").get(id) as { live_status: string; members_only: number } | null;
+}
+
+async function directStreamResponse(c: ApiContext) {
+  const uid = currentUserId(c);
+  if (await isChildUser(uid)) return c.json({ error: "not allowed" }, 403);
+  const id = c.req.param("id");
+  if (!id || !validYouTubeVideoId(id)) return c.json({ error: "not found" }, 404);
+  const video = await directStreamVideo(id);
+  if (!video) return c.json({ error: "not found" }, 404);
+  if (video.members_only === 1 || video.live_status === "live" || video.live_status === "upcoming") {
+    return c.json({ error: "direct stream unavailable" }, 409);
+  }
+  if (!await ytdlpStatus()) return c.json({ error: "yt-dlp unavailable" }, 503);
+  const response = await getDirectVideoResponse(uid, id, c.req.header("range") ?? null, c.req.raw.signal);
+  return response ?? c.json({ error: "direct stream unavailable" }, 502);
+}
+
+api.get("/videos/:id/direct-stream", directStreamResponse);
+
 // EXPERIMENTAL: play a not-yet-downloaded video through a validated fMP4 HLS
 // presentation. Unsupported source indexes fall back to on-demand ffmpeg TS
 // segments; either path still saves a normal download in the background.
@@ -360,6 +423,7 @@ api.get("/videos/:id/hls/:file", async (c) => {
   if (await isChildUser(uid)) return c.json({ error: "not allowed" }, 403);
   if (!await liveStreamEnabled(uid)) return c.json({ error: "streaming disabled" }, 409);
   const id = c.req.param("id");
+  if (!validYouTubeVideoId(id)) return c.json({ error: "not found" }, 404);
   const file = c.req.param("file");
 
   if (file === "index.m3u8") {
@@ -406,15 +470,6 @@ registerLiveVideoRoutes(api, currentUserId);
 // is far more reliable than the transcoding stream, at the cost of quality
 // (progressive tops out around 720p); the full-quality file comes from a real
 // download.
-api.get("/videos/:id/direct-stream", async (c) => {
-  const uid = currentUserId(c);
-  if (await isChildUser(uid)) return c.json({ error: "not allowed" }, 403);
-  if (!await profileDownloadsEnabled(uid)) return c.json({ error: "downloads disabled" }, 409);
-  const id = c.req.param("id");
-  if (!await videoExistsStmt.get(id)) return c.json({ error: "not found" }, 404);
-  const res = await getDirectVideoResponse(uid, id, c.req.header("range") ?? null, c.req.raw.signal);
-  return res ?? c.json({ error: "video unavailable" }, 502);
-});
 
 // ---------- subtitles for the local player ----------
 
@@ -444,18 +499,20 @@ async function subtitlePreferences(userId: number, videoId: string): Promise<str
     WHERE v.video_id=?
   `).get(userId, videoId) as { caption_mode: string | null; caption_language: string | null } | null;
   const profileLanguage = normalizeLanguage(getUserSetting(userId, "language"));
-  return [...new Set([
+  const preferences = [
     resolvePlayerLanguage(getUserSetting(userId, "player_cc_lang"), profileLanguage),
     resolvePlayerLanguage(getUserSetting(userId, "player_hl"), profileLanguage),
     ...String(settings.sub_langs ?? "").split(",").map((language) => language.trim()),
     row?.caption_mode === "language" ? row.caption_language : null,
-  ].filter((language): language is string => typeof language === "string" && language.length > 0))];
+  ].filter((language): language is string => typeof language === "string" && language.length > 0);
+  return [...new Set(preferences.flatMap((language) => [language, language.split("-")[0]]))];
 }
 
 api.get("/videos/:id/subtitles", async (c) => {
   const uid = currentUserId(c);
   const videoId = c.req.param("id");
   if (!validYouTubeVideoId(videoId) || !await videoExistsStmt.get(videoId)) return c.json({ error: "not found" }, 404);
+  if (c.req.query("refresh") === "1") invalidateSubtitleAvailability(uid, videoId);
   const tubeArchivist = await tubeArchivistSubtitleList(videoId) ?? [];
   const local = await getDownload(uid, videoId) ? await subtitleList(videoId) : [];
   const subtitles = new Map<string, { lang: string; url: string; label?: string }>();
@@ -475,6 +532,20 @@ api.get("/videos/:id/subtitles", async (c) => {
   }
   const list = [...subtitles.values()].sort((a, b) => (a.label ?? subtitleLanguageLabel(a.lang)).localeCompare(b.label ?? subtitleLanguageLabel(b.lang)));
   return c.json({ subtitles: list, available: list.map(({ lang, label }) => ({ lang, label: label ?? subtitleLanguageLabel(lang) })) });
+});
+
+api.post("/videos/:id/subtitles/download", async (c) => {
+  const uid = currentUserId(c);
+  const videoId = c.req.param("id");
+  if (!validYouTubeVideoId(videoId)) return c.json({ error: "not found" }, 404);
+  const download = await getDownload(uid, videoId);
+  if (download?.status !== "done" || !download.path) return c.json({ error: "download not found" }, 404);
+  if (childLocalOnly(uid)) return c.json({ error: "subtitles unavailable for this profile" }, 403);
+  const languages = (await subtitlePreferences(uid, videoId)).filter((lang) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(lang));
+  const result = await fetchSubtitleSidecars(uid, videoId, languages.join(","), { manual: true, automatic: true });
+  if (!result.ok) return c.json({ error: "subtitle download failed" }, 502);
+  invalidateSubtitleAvailability(uid, videoId);
+  return c.json({ subtitles: await subtitleList(videoId) });
 });
 
 api.get("/videos/:id/subtitles/:lang", async (c) => {
@@ -513,6 +584,8 @@ api.get("/videos/:id/subtitles/:lang", async (c) => {
 // Download a locally saved video as a file rather than streaming it in the
 // player. Kept separate from /stream so local playback retains range support.
 api.get("/videos/:id/file", async (c) => {
+  if (!validYouTubeVideoId(c.req.param("id"))) return c.json({ error: "not found" }, 404);
+  if ((await childStatus(currentUserId(c))).locked) return c.json({ error: "playback restricted" }, 403);
   const row = await getDownload(currentUserId(c), c.req.param("id"));
   if (!row || row.status !== "done" || !row.path || !existsSync(row.path)) {
     return c.json({ error: "not downloaded" }, 404);

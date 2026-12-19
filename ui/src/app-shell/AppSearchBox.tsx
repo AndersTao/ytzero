@@ -1,8 +1,8 @@
 import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Clock, Search, X } from "lucide-react";
+import { ArrowLeft, Clock, Search, X } from "lucide-react";
 import { api, type SearchSuggestChannel } from "../api";
-import { FloatingPopover } from "../components/ui";
+import { FloatingPopover, IconButton } from "../components/ui";
 import { useI18n } from "../i18n";
 import { img } from "../img";
 import { forgetSearch, matchingRecentSearches, readRecentSearches, rememberSearch, withRecentSearch } from "../recentSearches";
@@ -45,6 +45,10 @@ export default function AppSearchBox() {
   // rarely enough to look random, because it depends on where the reply lands
   // relative to the Enter.
   const requestRef = useRef(0);
+  // Phones collapse the field behind an icon; opening it gives the field the
+  // whole top bar instead of the few pixels left between the other icons.
+  const [mobileOpen, setMobileOpen] = useState(false);
+  useEffect(() => { if (mobileOpen) inputRef.current?.focus(); }, [mobileOpen]);
   const [recentEnabled, setRecentEnabled] = useState(false);
   const [recent, setRecent] = useState<string[]>([]);
   const recentRef = useRef<string[]>([]);
@@ -140,6 +144,7 @@ export default function AppSearchBox() {
     suppressRef.current = true;
     close();
     inputRef.current?.blur();
+    setMobileOpen(false);
     navigate(path);
   };
 
@@ -161,12 +166,14 @@ export default function AppSearchBox() {
     }
     close();
     inputRef.current?.blur();
+    setMobileOpen(false);
     if (q.trim()) remember(q.trim());
     navigate(q.trim() ? `/search?q=${encodeURIComponent(q.trim())}` : "/");
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Escape") {
+      if (!open) setMobileOpen(false);
       close();
       return;
     }
@@ -195,18 +202,28 @@ export default function AppSearchBox() {
   const optionId = (index: number) => `search-suggest-option-${index}`;
 
   return (
+    <>
     <FloatingPopover
       open={open && entries.length > 0}
       onOpenChange={(next) => { if (!next) close(); }}
       align="start"
       toggleOnTriggerClick={false}
-      triggerClassName="search-anchor"
+      triggerClassName={`search-anchor${mobileOpen ? " is-mobile-open" : ""}`}
       className="search-suggest"
       gap={4}
       trigger={
         <form ref={formRef} className="search-wrap" onSubmit={submit} role="search">
+          <IconButton
+            variant="ghost"
+            className="search-mobile-close"
+            label={t("back")}
+            icon={<ArrowLeft size={20} />}
+            onClick={() => { close(); setMobileOpen(false); }}
+          />
           <input
             ref={inputRef}
+            type="search"
+            enterKeyHint="search"
             placeholder={t("searchPlaceholder")}
             value={q}
             onChange={(event) => setQ(event.target.value)}
@@ -289,5 +306,13 @@ export default function AppSearchBox() {
         ))}
       </ul>
     </FloatingPopover>
+    <IconButton
+      variant="ghost"
+      className="search-mobile-toggle"
+      label={t("search")}
+      icon={<Search size={20} />}
+      onClick={() => setMobileOpen(true)}
+    />
+    </>
   );
 }

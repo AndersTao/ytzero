@@ -1,7 +1,7 @@
 import { readdirSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { YTDLP } from "./downloadConfig";
-import { mediaCachePath, mediaFetchArgs, streamingRangeResponse, type MediaKind, type PendingFetch } from "./compat/invidious/mediaCache";
+import { mediaCachePath, mediaFetchArgs, streamingRangeResponse, type MediaKind, type PendingFetch } from "./mediaRelay/cache";
 import { log } from "./logger";
 
 /*

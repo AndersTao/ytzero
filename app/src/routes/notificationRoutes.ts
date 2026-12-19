@@ -1,6 +1,7 @@
 import type { Context, Hono } from "hono";
 import { database } from "../database";
 import { NOTIFICATION_CATEGORIES, NOTIFICATION_SOURCE_TYPES, notificationPreferenceSnapshot, setNotificationPreference, sourceKind, type NotificationSourceType } from "../notificationPreferences";
+import { isChildUser } from "../childTime";
 import { notificationDeliverySnapshot, sendTestNotification, setNotificationDelivery } from "../notificationDelivery";
 
 type ApiEnvironment = { Variables: { userId: number; sessionAdmin?: boolean; profileAdmin?: boolean } };
@@ -59,7 +60,7 @@ export function registerNotificationRoutes(
 
   api.put("/notification-preferences", async (c) => {
     const uid = currentUserId(c);
-    const body = await c.req.json().catch(() => null);
+    const body = await c.req.json<Record<string, any>>().catch(() => null);
     if (!body || typeof body !== "object" || Array.isArray(body)) return c.json({ error: "invalid notification preferences" }, 400);
     if ("enabled" in body && typeof body.enabled !== "boolean") return c.json({ error: "enabled must be boolean" }, 400);
     if ("categories" in body && (!body.categories || typeof body.categories !== "object" || Array.isArray(body.categories))) return c.json({ error: "categories must be an object" }, 400);
@@ -74,7 +75,7 @@ export function registerNotificationRoutes(
     const uid = currentUserId(c);
     const sourceType = c.req.param("type") as NotificationSourceType;
     const sourceId = c.req.param("id");
-    const body = await c.req.json().catch(() => null);
+    const body = await c.req.json<Record<string, any>>().catch(() => null);
     if (!NOTIFICATION_SOURCE_TYPES.includes(sourceType) || !body || !(body.enabled === null || typeof body.enabled === "boolean")) return c.json({ error: "invalid notification source preference" }, 400);
     const belongs = sourceType === "channel"
       ? await database.prepare("SELECT 1 FROM user_channels WHERE user_id=? AND channel_id=? AND followed=1").get(uid, sourceId)
@@ -94,7 +95,9 @@ export function registerNotificationRoutes(
 
   api.put("/notification-preferences/delivery", async (c) => {
     const uid = currentUserId(c);
-    const body = await c.req.json().catch(() => null);
+    // Delivery targets reach outbound HTTP requests; a child never manages them.
+    if (await isChildUser(uid)) return c.json({ error: "not available for child profiles" }, 403);
+    const body = await c.req.json<Record<string, any>>().catch(() => null);
     if (!body || typeof body !== "object" || Array.isArray(body)) return c.json({ error: "invalid delivery settings" }, 400);
     if ("enabled" in body && typeof body.enabled !== "boolean") return c.json({ error: "enabled must be boolean" }, 400);
     if ("targets" in body && typeof body.targets !== "string") return c.json({ error: "targets must be a string" }, 400);
@@ -116,8 +119,10 @@ export function registerNotificationRoutes(
   });
 
   api.post("/notification-preferences/delivery/test", async (c) => {
+    const uid = currentUserId(c);
+    if (await isChildUser(uid)) return c.json({ error: "not available for child profiles" }, 403);
     try {
-      await sendTestNotification(currentUserId(c));
+      await sendTestNotification(uid);
       return c.json({ ok: true });
     } catch (error) {
       return c.json({ error: error instanceof Error ? error.message : String(error) }, 400);

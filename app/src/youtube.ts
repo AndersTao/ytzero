@@ -1,12 +1,15 @@
 import { XMLParser } from "fast-xml-parser";
+import { youtubeFetch } from "./youtubeFetch";
+import { trackYouTubeCall } from "./youtubeTraffic";
+import { parsePublishedTimeText, type PublishedAgo } from "./youtubeLocaleText";
 import { createRequire } from "module";
 import { decodeHtmlEntities } from "./htmlEntities";
 import { createYoutubeSearch, parseAbbreviatedCount } from "./youtubeSearch";
 import { isYouTubeRateLimitError, isYouTubeRefusalError, readYouTubeResponse, YouTubeRefusalError, youtubeRefusalGate } from "./youtubeRateLimit";
-import { DeletedVideoError, fetchVideoOEmbedAvailability, isDeletedVideoError, isPrivateVideoError, playerSaysMembersOnly, PrivateVideoError, scheduledStartFrom, type VideoMembership, type VideoSchedule } from "./youtubeVideoAvailability";
+import { DeletedVideoError, fetchVideoOEmbedAvailability, firstAvailabilityFailure, isDeletedVideoError, isPrivateVideoError, playerSaysMembersOnly, PrivateVideoError, scheduledStartFrom, type VideoMembership, type VideoSchedule } from "./youtubeVideoAvailability";
 import { videoInfoRefusalQuiet, YouTubeRefusingError } from "./youtubeRefusalQuiet";
 import { relatedVideosFromWatchPage, type RelatedVideo } from "./relatedVideos";
-import { acceptLanguage, parseCompactCount, parsePublishedTextAnyLanguage, type PanelLanguage } from "./relatedVideoText";
+import { acceptLanguage, parseCompactCount, type PanelLanguage } from "./relatedVideoText";
 import { libraryLanguage } from "./libraryLanguage";
 import { languageHeaders } from "./youtubeLanguageCookie";
 import { inferIsShortFromMetadata } from "./shortClassification";
@@ -14,6 +17,7 @@ import { resolveYouTubeLanguage, youtubeRequestHeaders, youtubeRssHeaders, type 
 import { MetadataCookieFallbackBudget, retryVideoInfoWithCookies } from "./videoMetadataFallback";
 import { AsyncTtlCache } from "./asyncTtlCache";
 import { readYouTubeBodyWithCookies, readYouTubeResponseWithCookies, refreshYouTubeResponseCookies } from "./youtubeCookieJar";
+import { log } from "./logger";
 export { DeletedVideoError, fetchVideoOEmbed, fetchVideoOEmbedAvailability, isDeletedVideoError, isPrivateVideoError, playerSaysMembersOnly, PrivateVideoError, videoOEmbedAvailabilityFromStatus } from "./youtubeVideoAvailability";
 const _require = createRequire(import.meta.url);
 const InnerTubeClient = _require("innertube.js");
@@ -31,6 +35,8 @@ export interface FeedVideo {
   likes: number | null;
   channelId?: string;
   channelTitle?: string;
+  /** RSS links Shorts as /shorts/<id>; true only for that positive signal. */
+  isShort?: boolean;
 }
 
 export interface ChannelFeed {
@@ -46,13 +52,14 @@ function asArray<T>(v: T | T[] | undefined): T[] {
 
 export async function fetchChannelFeed(channelId: string, userId?: number): Promise<ChannelFeed> {
   const url = `https://www.youtube.com/feeds/videos.xml?channel_id=${channelId}`;
-  const res = await fetch(url, { headers: youtubeRssHeaders(userId) });
+  const res = await youtubeFetch(url, { headers: youtubeRssHeaders(userId) });
   const doc = xml.parse(await readYouTubeResponse(res, `RSS fetch failed for ${channelId}`));
   const feed = doc.feed ?? {};
   const videos: FeedVideo[] = asArray(feed.entry).map((e: any) => {
     const community = e["media:group"]?.["media:community"];
     const views = Number(community?.["media:statistics"]?.["@_views"]);
     const likes = Number(community?.["media:starRating"]?.["@_count"]);
+    const links = asArray<any>(e.link).map((link) => String(link?.["@_href"] ?? ""));
     return {
       videoId: e["yt:videoId"] ?? "",
       title: decodeHtmlEntities(String(e.title ?? "")),
@@ -65,6 +72,7 @@ export async function fetchChannelFeed(channelId: string, userId?: number): Prom
       likes: Number.isFinite(likes) ? likes : null,
       channelId,
       channelTitle: decodeHtmlEntities(String(feed.title ?? "")),
+      isShort: links.some((href) => /^https:\/\/www\.youtube\.com\/shorts\//.test(href)),
     };
   });
   return {
@@ -74,18 +82,51 @@ export async function fetchChannelFeed(channelId: string, userId?: number): Prom
   };
 }
 
+/** Raised for a channel input that is not a YouTube URL, id or handle. */
+export class ChannelInputError extends Error {}
+
+const CHANNEL_HOSTS = new Set(["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"]);
+const CHANNEL_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const CHANNEL_REDIRECT_LIMIT = 4;
+
+function safeChannelUrl(candidate: string, base?: string): string | null {
+  try {
+    const url = base ? new URL(candidate, base) : new URL(candidate);
+    // A pasted http:// YouTube link is fetched over https, never as typed.
+    if (url.protocol === "http:" && !url.port) url.protocol = "https:";
+    if (url.protocol !== "https:" || url.username || url.password || url.port || !CHANNEL_HOSTS.has(url.hostname.toLowerCase())) return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
 /** Resolve any YouTube channel URL or @handle to a channel ID (UC...). */
 export async function resolveChannelId(input: string, userId?: number): Promise<{ channelId: string; title: string; thumbnail: string }> {
-  let url = input.trim();
-  if (/^UC[\w-]{22}$/.test(url)) {
-    url = `https://www.youtube.com/channel/${url}`;
-  } else if (url.startsWith("@")) {
-    url = `https://www.youtube.com/${url}`;
-  } else if (!/^https?:\/\//.test(url)) {
-    url = `https://www.youtube.com/${url.replace(/^\/+/, "")}`;
+  let candidate = input.trim();
+  if (/^UC[\w-]{22}$/.test(candidate)) {
+    candidate = `https://www.youtube.com/channel/${candidate}`;
+  } else if (candidate.startsWith("@")) {
+    candidate = `https://www.youtube.com/${candidate}`;
+  } else if (!/^[a-z][a-z0-9+.-]*:/i.test(candidate)) {
+    candidate = `https://www.youtube.com/${candidate.replace(/^[/\\]+/, "")}`;
   }
-  const res = await fetch(url, { headers: youtubeRequestHeaders(userId), redirect: "follow" });
-  const html = await readYouTubeResponseWithCookies(res, "Failed to fetch channel page", userId, url);
+  const first = safeChannelUrl(candidate);
+  if (!first) throw new ChannelInputError("Enter a YouTube channel URL, @handle or channel ID");
+  let url: string = first;
+  // Redirects are followed by hand so every hop stays on YouTube; the profile's
+  // cookies are only ever sent to a validated YouTube host.
+  let res: Response | undefined;
+  for (let hop = 0; hop <= CHANNEL_REDIRECT_LIMIT; hop += 1) {
+    res = await youtubeFetch(url, { headers: youtubeRequestHeaders(userId), redirect: "manual" });
+    if (!CHANNEL_REDIRECT_STATUSES.has(res.status)) break;
+    const location = res.headers.get("location");
+    await res.body?.cancel().catch(() => {});
+    const next: string | null = location && hop < CHANNEL_REDIRECT_LIMIT ? safeChannelUrl(location, url) : null;
+    if (!next) throw new ChannelInputError("Channel page redirected somewhere that is not YouTube");
+    url = next;
+  }
+  const html = await readYouTubeResponseWithCookies(res!, "Failed to fetch channel page", userId, url);
   // The canonical link is authoritative; "channelId" occurrences in page data
   // can belong to recommended channels.
   const idMatch =
@@ -107,6 +148,7 @@ export interface LiveInfo {
   thumbnail: string;
   isLiveNow: boolean;
   isUpcoming: boolean;
+  scheduledStartTime?: number | null;
 }
 
 /**
@@ -115,12 +157,28 @@ export interface LiveInfo {
  */
 export async function fetchLiveInfo(channelId: string, userId?: number): Promise<LiveInfo | null> {
   const url = `https://www.youtube.com/channel/${channelId}/live`;
-  const res = await fetch(url, {
+  const res = await youtubeFetch(url, {
     headers: youtubeRequestHeaders(userId),
     redirect: "follow",
   });
   const html = await readYouTubeResponseWithCookies(res, "channel live request failed", userId, url);
+  return withoutAbandonedSchedule(parseChannelLiveInfo(html));
+}
 
+/**
+ * A channel's /live slot is held by its next scheduled stream, and a stream
+ * that was never going to happen holds it for good: this page canonicalised
+ * to a stream scheduled for July 2016 and still announced as upcoming ten
+ * years later. Reported as active, it is re-announced on every refresh — so
+ * the demotion that clears finished streams can never reach it.
+ */
+export function withoutAbandonedSchedule(info: LiveInfo | null, now: () => number = Date.now): LiveInfo | null {
+  if (info?.isUpcoming && isAbandonedSchedule(info.scheduledStartTime == null ? null : info.scheduledStartTime / 1000, now)) return null;
+  return info;
+}
+
+/** Interpret a channel's /live response independently of the network request. */
+export function parseChannelLiveInfo(html: string): LiveInfo | null {
   // When the channel has a live/upcoming stream, /live canonicalizes to the
   // watch page; otherwise it canonicalizes back to the channel page.
   const videoIdMatch = html.match(
@@ -133,20 +191,18 @@ export async function fetchLiveInfo(channelId: string, userId?: number): Promise
   const isUpcoming = /"isUpcoming"\s*:\s*true/.test(html);
   const isLiveNow = !isUpcoming && /"isLive"\s*:\s*true/.test(html);
   if (!isLiveNow && !isUpcoming) return null;
-  // A channel's /live slot is held by its next scheduled stream, and a stream
-  // that was never going to happen holds it for good: this page canonicalised
-  // to a stream scheduled for July 2016 and still announced as upcoming ten
-  // years later. Reported as active, it is re-announced on every refresh — so
-  // the demotion that clears finished streams can never reach it.
-  if (isUpcoming && isAbandonedSchedule(html.match(/"scheduledStartTime"\s*:\s*"?(\d+)"?/)?.[1])) return null;
 
   const titleMatch = html.match(/<meta name="title" content="([^"]*)"/);
+  const scheduledStartTime = html.match(/"scheduledStartTime"\s*:\s*"?(\d{10,13})"?/)?.[1];
   return {
     videoId: videoIdMatch[1],
     title: decodeHtmlEntities(titleMatch?.[1] ?? ""),
     thumbnail: `https://i.ytimg.com/vi/${videoIdMatch[1]}/hqdefault.jpg`,
     isLiveNow,
     isUpcoming: !isLiveNow && isUpcoming,
+    scheduledStartTime: scheduledStartTime
+      ? Number(scheduledStartTime) * (scheduledStartTime.length === 10 ? 1000 : 1)
+      : null,
   };
 }
 
@@ -319,7 +375,7 @@ export async function fetchChannelAbout(channelId: string): Promise<ChannelAbout
   const cached = aboutCache.get(channelId);
   if (cached && Date.now() - cached.at < ABOUT_TTL) return cached.data;
 
-  const data = await _yt.getChannel({ channelId });
+  const data = await trackYouTubeCall("api", () => _yt.getChannel({ channelId }), isYouTubeRefusalError);
 
   const meta = deepCollect(data, "channelMetadataRenderer")[0] ?? {};
   const avatar: string = meta.avatar?.thumbnails?.at(-1)?.url ?? "";
@@ -365,7 +421,7 @@ function extractSubscriberCountText(node: any): string {
 
 export async function fetchVideoOwnerSubscriberCount(videoId: string, userId?: number): Promise<WatchSubscriberCount | null> {
   const url = `https://www.youtube.com/watch?v=${videoId}`;
-  const res = await fetch(url, { headers: youtubeRequestHeaders(userId) });
+  const res = await youtubeFetch(url, { headers: youtubeRequestHeaders(userId) });
   const html = await readYouTubeBodyWithCookies(res, userId, url);
   if (!res.ok) return null;
   const data = extractInitialData(html);
@@ -415,7 +471,7 @@ function collectChannelPlaylists(data: any, out: PlaylistInfo[], seen: Set<strin
   // Current markup (lockup view models).
   for (const vm of deepCollect(data, "lockupViewModel")) {
     const id = vm?.contentId;
-    if (!id || seen.has(id) || !String(vm?.contentType ?? "").includes("PLAYLIST")) continue;
+    if (!id || seen.has(id) || !/^LOCKUP_CONTENT_TYPE_(?:PLAYLIST|PODCAST)$/.test(String(vm?.contentType ?? ""))) continue;
     seen.add(id);
     const badges = deepCollect(vm, "thumbnailBadgeViewModel")
       .map((b: any) => b?.text)
@@ -466,7 +522,7 @@ export function playlistContinuationBody(token: string, clientVersion: string, l
 
 async function fetchBrowseContinuation(token: string, config: { apiKey: string; clientVersion: string }, language: ResolvedYouTubeLanguage) {
   const url = `https://www.youtube.com/youtubei/v1/browse?prettyPrint=false&key=${encodeURIComponent(config.apiKey)}`;
-  const res = await fetch(url, {
+  const res = await youtubeFetch(url, {
     method: "POST",
     headers: { ...youtubeRequestHeaders(language.userId, language), "Content-Type": "application/json", Origin: "https://www.youtube.com" },
     body: JSON.stringify(playlistContinuationBody(token, config.clientVersion, language.hl)),
@@ -483,7 +539,7 @@ export async function fetchChannelPlaylists(channelId: string, force = false, us
   if (!force && cached && cached.complete && Date.now() - cached.at < ABOUT_TTL) return cached.data;
 
   const url = `https://www.youtube.com/channel/${channelId}/playlists`;
-  const res = await fetch(url, {
+  const res = await youtubeFetch(url, {
     headers: youtubeRequestHeaders(userId, language),
   });
   const html = await readYouTubeResponseWithCookies(res, "playlists fetch failed", language.userId, url);
@@ -539,7 +595,7 @@ export interface VideoDuration { videoId: string; duration: string; }
 
 export async function fetchChannelVideosDurations(channelId: string, userId?: number): Promise<VideoDuration[]> {
   const url = `https://www.youtube.com/channel/${channelId}/videos`;
-  const res = await fetch(url, { headers: youtubeRequestHeaders(userId) });
+  const res = await youtubeFetch(url, { headers: youtubeRequestHeaders(userId) });
   const html = await readYouTubeBodyWithCookies(res, userId, url);
   if (!res.ok) return [];
   const data = extractInitialData(html);
@@ -563,7 +619,7 @@ export async function fetchPlaylistFeed(playlistId: string, force = false, userI
   if (!force && cached && Date.now() - cached.at < ABOUT_TTL) return cached.data;
 
   const url = `https://www.youtube.com/feeds/videos.xml?playlist_id=${playlistId}`;
-  const res = await fetch(url, { headers: youtubeRssHeaders(userId) });
+  const res = await youtubeFetch(url, { headers: youtubeRssHeaders(userId) });
   const doc = xml.parse(await readYouTubeResponse(res, "playlist feed fetch failed"));
   const feed = doc.feed ?? {};
   const videos: FeedVideo[] = asArray(feed.entry)
@@ -657,7 +713,7 @@ export async function fetchPlaylistSnapshot(playlistId: string, force = false, u
   if (!force && cached && Date.now() - cached.at < ABOUT_TTL) return { videos: cached.videos, complete: cached.complete };
 
   const url = `https://www.youtube.com/playlist?list=${encodeURIComponent(playlistId)}`;
-  const res = await fetch(url, { headers: youtubeRequestHeaders(userId, language) });
+  const res = await youtubeFetch(url, { headers: youtubeRequestHeaders(userId, language) });
   const html = await readYouTubeResponseWithCookies(res, "playlist page fetch failed", language.userId, url);
   const data = extractInitialData(html);
   const videos: PlaylistVideo[] = [];
@@ -816,7 +872,7 @@ async function fetchChannelTabVideos(
 ): Promise<ScrapedVideo[]> {
   const language = resolveYouTubeLanguage(userId);
   const url = `https://www.youtube.com/channel/${channelId}/${tab}`;
-  const res = await fetch(url, { headers: youtubeRequestHeaders(userId, language) });
+  const res = await youtubeFetch(url, { headers: youtubeRequestHeaders(userId, language) });
   const html = await readYouTubeResponseWithCookies(res, `channel ${tab} request failed`, language.userId, url);
   const data = extractInitialData(html);
   if (!data) throw new Error(`channel ${tab} data missing`);
@@ -829,14 +885,23 @@ async function fetchChannelTabVideos(
   let token = playlistContinuationToken(data);
   if (token && !config) throw new Error(`channel ${tab} continuation configuration missing`);
   const requestedTokens = new Set<string>();
+  // Page one already succeeded: a later failure, a loop, or the page cap keeps
+  // what was collected. Only rate limits and refusals must surface so the
+  // caller backs off instead of hammering YouTube.
   for (let page = 0; config && token && page < MAX_BROWSE_CONTINUATION_PAGES; page++) {
-    if (requestedTokens.has(token)) throw new Error(`channel ${tab} continuation repeated`);
+    if (requestedTokens.has(token)) break;
     requestedTokens.add(token);
-    const continuation = await fetchBrowseContinuation(token, config, language);
-    const pageStart = out.length; collectChannelTabVideos(continuation, out, seen);
-    token = typeof fullHistory === "function" && fullHistory(out, pageStart) ? null : playlistContinuationToken(continuation);
+    try {
+      const continuation = await fetchBrowseContinuation(token, config, language);
+      const pageStart = out.length;
+      collectChannelTabVideos(continuation, out, seen);
+      token = typeof fullHistory === "function" && fullHistory(out, pageStart) ? null : playlistContinuationToken(continuation);
+    } catch (error) {
+      if (isYouTubeRateLimitError(error) || isYouTubeRefusalError(error)) throw error;
+      log.warn("channel.history_truncated", { channelId, tab, page, collected: out.length, error: error instanceof Error ? error.message : String(error) });
+      break;
+    }
   }
-  if (token && typeof fullHistory !== "function") throw new Error(`channel ${tab} history exceeded ${MAX_BROWSE_CONTINUATION_PAGES} continuation pages`);
   return out;
 }
 
@@ -920,24 +985,7 @@ export function isAbandonedSchedule(
   return now() - seconds * 1000 > ABANDONED_SCHEDULE_MS;
 }
 
-export interface PublishedAgo {
-  value: number;
-  unit: "second" | "minute" | "hour" | "day" | "week" | "month" | "year";
-}
-
-/**
- * YouTube only exposes a relative label here ("3 days ago", "il y a 2 semaines",
- * "Streamed 2 weeks ago").
- *
- * It used to be read by regexes kept here, which is why the request had to be
- * pinned to English: the label arrives in whatever language the page was asked
- * for, and these knew three of the four the app speaks. The grammars now live
- * in one table beside the panel's, and this reads the label without being told
- * which language wrote it — a page can be fetched in any of them.
- */
-export function parsePublishedTimeText(text: string | undefined): PublishedAgo | null {
-  return parsePublishedTextAnyLanguage(text);
-}
+export { parsePublishedTimeText, type PublishedAgo };
 
 export function relativePublishedAt(published: PublishedAgo, now = new Date()): string {
   const date = new Date(now);
@@ -984,6 +1032,8 @@ export interface VideoInfo extends VideoMembership, VideoSchedule {
   title: string;
   /** What the uploader wrote, kept so a rename can be told from a translation. */
   titleOriginal?: string;
+  /** Uploader's own title, independent of YouTube's localized page heading. */
+  uploaderTitle: string;
   channelId: string;
   channelTitle: string;
   description: string;
@@ -998,7 +1048,8 @@ export interface VideoInfo extends VideoMembership, VideoSchedule {
    * null when the answer did not carry it — the InnerTube and embed fallbacks
    * do not — so an unknown is never mistaken for a refusal.
    */
-  playableInEmbed: boolean | null;
+  /** Whether YouTube explicitly permits the iframe player; null means unknown. */
+  embeddable: boolean | null;
 }
 
 export interface VideoCreatorInfo {
@@ -1064,7 +1115,7 @@ export function parseVideoCreatorsFromHtml(html: string): VideoCreatorInfo[] {
 
 export async function fetchVideoCreators(videoId: string, userId?: number): Promise<VideoCreatorInfo[]> {
   const url = `https://www.youtube.com/watch?v=${videoId}`;
-  const res = await fetch(url, { headers: youtubeRequestHeaders(userId) });
+  const res = await youtubeFetch(url, { headers: youtubeRequestHeaders(userId) });
   return parseVideoCreatorsFromHtml(await readYouTubeResponseWithCookies(res, "YouTube creators fetch failed", userId, url));
 }
 
@@ -1135,6 +1186,7 @@ export function videoInfoFromPlayerResponse(videoId: string, pr: any): VideoInfo
     videoId: vd.videoId, membersOnly: playerSaysMembersOnly(pr?.playabilityStatus), scheduledStart: liveStatus === "upcoming" ? scheduledStartFrom(scheduledStart) : null,
     title: decodeHtmlEntities(vd.title ?? ""),
     titleOriginal: decodeHtmlEntities(vd.title ?? ""),
+    uploaderTitle: decodeHtmlEntities(vd.title ?? ""),
     channelId: vd.channelId ?? mf?.externalChannelId ?? "",
     channelTitle: decodeHtmlEntities(vd.author ?? mf?.ownerChannelName ?? ""),
     description: vd.shortDescription ?? "",
@@ -1146,19 +1198,26 @@ export function videoInfoFromPlayerResponse(videoId: string, pr: any): VideoInfo
     liveStatus,
     // Only the watch page carries it; the InnerTube and embed fallbacks do
     // not, and there an unknown must stay unknown.
-    playableInEmbed: typeof pr?.playabilityStatus?.playableInEmbed === "boolean"
+    embeddable: typeof pr?.playabilityStatus?.playableInEmbed === "boolean"
       ? pr.playabilityStatus.playableInEmbed
       : typeof vd?.playableInEmbed === "boolean" ? vd.playableInEmbed : null,
   };
 }
 
+/** The watch heading follows the requested language; videoDetails.title does not. */
+export function titleFromWatchInitialData(data: unknown): string | null {
+  const heading = deepCollect(data, "videoPrimaryInfoRenderer")[0]?.title;
+  const text = heading?.simpleText ?? heading?.runs?.map((run: { text?: unknown }) => typeof run?.text === "string" ? run.text : "").join("");
+  return typeof text === "string" && text.trim() ? decodeHtmlEntities(text.trim()) : null;
+}
+
 async function fetchVideoInfoFromInnerTube(videoId: string): Promise<VideoInfo> {
-  const data = await _yt.player({ videoId });
+  const data = await trackYouTubeCall("api", () => _yt.player({ videoId }), isYouTubeRefusalError);
   return videoInfoFromPlayerResponse(videoId, data);
 }
 
 async function fetchVideoInfoFromEmbed(videoId: string, userId?: number): Promise<VideoInfo> {
-  const res = await fetch(`https://www.youtube.com/embed/${videoId}`, { headers: youtubeRequestHeaders(userId, undefined, false) });
+  const res = await youtubeFetch(`https://www.youtube.com/embed/${videoId}`, { headers: youtubeRequestHeaders(userId, undefined, false) });
   if (!res.ok) throw new Error(`YouTube embed fetch failed (${res.status})`);
   const pr = extractVariable(await res.text(), "ytInitialPlayerResponse");
   return videoInfoFromPlayerResponse(videoId, pr);
@@ -1203,7 +1262,7 @@ export async function fetchRelatedVideosAsSomebody(
 ): Promise<RelatedVideo[]> {
   const base = youtubeRequestHeaders();
   const url = `https://www.youtube.com/watch?v=${videoId}`;
-  const res = await fetch(url, {
+  const res = await youtubeFetch(url, {
     headers: { ...base, ...languageHeaders(`${base.Cookie}; ${cookieHeader}`, language) },
   });
   // Sending a jar is not the same as being known for it: an expired one is
@@ -1228,7 +1287,7 @@ async function fetchVideoInfoAnonymously(
     const url = `https://www.youtube.com/watch?v=${videoId}`;
     // Keep the fast public path anonymous. A configured profile jar is used
     // only by the explicit yt-dlp retry after an address refusal.
-    const res = await fetch(url, { headers: youtubeRequestHeaders(userId, undefined, false) });
+    const res = await youtubeFetch(url, { headers: youtubeRequestHeaders(userId, undefined, false) });
     if (!res.ok) throw new Error(`YouTube fetch failed (${res.status})`);
     const html = await res.text();
     if (panel?.related) {
@@ -1237,9 +1296,10 @@ async function fetchVideoInfoAnonymously(
     const pr = extractVariable(html, "ytInitialPlayerResponse");
     result = videoInfoFromPlayerResponse(videoId, pr);
     // Asked for in a language, so answered in it. The uploader's own title is
-    // kept beside it rather than replaced — see `title_original`.
-    const localised = localisedTitleFromInitialData(extractVariable(html, "ytInitialData"));
-    if (localised) result = { ...result, title: localised };
+    // kept beside it rather than replaced (`uploaderTitle`, `title_original`).
+    result.title = titleFromWatchInitialData(extractInitialData(html))
+      ?? localisedTitleFromInitialData(extractVariable(html, "ytInitialData"))
+      ?? result.title;
   } catch (htmlError) {
     // Once the gate is active, do not spend two more anonymous requests. The
     // first refusal in a cycle is different: preserve the normal three-source
@@ -1256,9 +1316,10 @@ async function fetchVideoInfoAnonymously(
         // first; letting the embed's "private" beat its "unavailable" is how a
         // deleted video came to be filed as private.
         const errors = [htmlError, innerTubeError, embedError];
-        for (const attempt of errors) {
-          if (isPrivateVideoError(attempt)) { youtubeRefusalGate.answered(); throw new PrivateVideoError(); }
-          if (isDeletedVideoError(attempt)) { youtubeRefusalGate.answered(); throw new DeletedVideoError(); }
+        const availabilityFailure = firstAvailabilityFailure(errors);
+        if (availabilityFailure) {
+          youtubeRefusalGate.answered();
+          throw availabilityFailure;
         }
         const primary = htmlError instanceof Error ? htmlError.message : String(htmlError);
         const fallback = innerTubeError instanceof Error ? innerTubeError.message : String(innerTubeError);
@@ -1295,7 +1356,7 @@ export async function fetchVideoInfo(videoId: string, options: FetchVideoInfoOpt
 /** Fetch only the exact publish date without requiring a playable video. */
 export async function fetchVideoPublishedAt(videoId: string, userId?: number): Promise<string | null> {
   const url = `https://www.youtube.com/watch?v=${videoId}`;
-  const res = await fetch(url, { headers: youtubeRequestHeaders(userId) });
+  const res = await youtubeFetch(url, { headers: youtubeRequestHeaders(userId) });
   let html: string;
   try {
     html = await readYouTubeResponseWithCookies(res, "YouTube publication date fetch failed", userId, url);
@@ -1335,7 +1396,7 @@ export async function fetchVideoChapters(videoId: string, userId?: number): Prom
   if (cached && Date.now() - cached.at < CHAPTERS_TTL) return cached.data;
 
   const url = `https://www.youtube.com/watch?v=${videoId}`;
-  const res = await fetch(url, { headers: youtubeRequestHeaders(userId) });
+  const res = await youtubeFetch(url, { headers: youtubeRequestHeaders(userId) });
   const html = await readYouTubeBodyWithCookies(res, userId, url);
   if (!res.ok) return [];
   const data = extractInitialData(html);
@@ -1370,7 +1431,7 @@ export async function fetchVideoChapters(videoId: string, userId?: number): Prom
 export async function classifyIsShort(
   videoId: string,
   title: string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch = youtubeFetch as typeof fetch,
   duration?: string | null,
 ): Promise<boolean | null> {
   if (/#shorts?\b/i.test(title)) return true;

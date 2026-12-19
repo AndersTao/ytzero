@@ -141,3 +141,14 @@ describe("audio stall watch", () => {
     expect(afterPause.recoveries).toBe(AUDIO_STALL_RECOVERY_LIMIT);
   });
 });
+
+describe("a nudge that cannot finish its seek", () => {
+  test("still escalates to a rebuild while the element reports seeking", () => {
+    const result = run([
+      ...repeat(GRACE_TICKS + 1, STARVED),
+      ...repeat(GRACE_TICKS + 2, { ...STARVED, seeking: true }),
+    ]);
+    expect(result.nudges).toBe(1);
+    expect(result.recoveries).toBe(1);
+  });
+});

@@ -11,7 +11,7 @@ import { refreshDiscoveryInBackground, searchQuerySuggestions } from "../plugins
 import { searchYouTube } from "../youtube";
 import { requestedProviders, SEARCH_PROVIDERS } from "../searchProviderCatalog";
 import { searchAcrossProviders } from "../searchProviders";
-import { feedSortSql, shortsUiVisibilitySql } from "../feedQuery";
+import { continueWatchingStatusSql, feedSortSql, shortsUiVisibilitySql } from "../feedQuery";
 import { buildCleanupWhere, countCleanupMatches, listCleanupVideoIds, snapshotUserVideoState, applyCleanupAction, restoreUserVideoState, saveBulkUndo, loadBulkUndo, clearBulkUndo, type CleanupFilter } from "../cleanup";
 import { attachLibraryState, videoSelect, type VideoRow } from "../videoRoutesSupport";
 
@@ -97,8 +97,9 @@ api.get("/in-progress", async (c) => {
       AND uv.watch_position IS NOT NULL AND uv.watch_duration IS NOT NULL
       AND uv.watch_duration > 30
       AND uv.watch_position >= 3
+      AND COALESCE(uv.watched, 0) = 0
       AND CAST(uv.watch_position AS REAL) / uv.watch_duration < 0.92
-      AND COALESCE(uv.status, 'inbox') = 'inbox' AND COALESCE(uv.watched, 0) = 0 -- marked watched keeps its position
+      AND ${continueWatchingStatusSql(uid)}
       AND ${shortsUiVisibilitySql(uid)}
     ORDER BY lw.last_watched DESC
     LIMIT 20
@@ -231,14 +232,16 @@ api.get("/search/suggest", async (c) => {
   const q = c.req.query("q")?.trim();
   if (!q) return c.json({ suggestions: [], channels: [] });
 
+  // Escape LIKE metacharacters so a user's literal prefix is matched literally.
+  const escaped = q.replace(/[\\%_]/g, "\\$&");
   const channels = await database.prepare(
     `SELECT ch.channel_id, COALESCE(ch.custom_title, ch.title) AS title, ch.thumbnail
        FROM channels ch
        JOIN user_channels uc ON uc.channel_id = ch.channel_id AND uc.user_id = ? AND uc.followed = 1
-      WHERE ch.external = 0 AND COALESCE(ch.custom_title, ch.title) LIKE ?
+      WHERE ch.external = 0 AND COALESCE(ch.custom_title, ch.title) LIKE ? ESCAPE '\\'
       ORDER BY COALESCE(ch.custom_title, ch.title) COLLATE NOCASE
       LIMIT 4`
-  ).all(uid, `%${q}%`);
+  ).all(uid, `%${escaped}%`);
 
   // Restricted child profiles never see anything but their own library.
   const language = askedLanguage(c, uid);

@@ -11,22 +11,22 @@ describe("knowing in advance that the embed will refuse", () => {
     // The refusal is the uploader's setting, not a failure: waiting for the
     // iframe to report it means showing YouTube's own notice first, a dead end
     // presented as the outcome, when the direct stream was always the answer.
-    expect(videoInfoFromPlayerResponse("abc", player({ playabilityStatus: { status: "OK", playableInEmbed: false } })).playableInEmbed).toBe(false);
-    expect(videoInfoFromPlayerResponse("abc", player({ playabilityStatus: { status: "OK", playableInEmbed: true } })).playableInEmbed).toBe(true);
+    expect(videoInfoFromPlayerResponse("abc", player({ playabilityStatus: { status: "OK", playableInEmbed: false } })).embeddable).toBe(false);
+    expect(videoInfoFromPlayerResponse("abc", player({ playabilityStatus: { status: "OK", playableInEmbed: true } })).embeddable).toBe(true);
   });
 
   test("an answer that does not carry it leaves it unknown", () => {
     // The InnerTube and embed fallbacks say nothing about embedding, and an
     // unknown read as a refusal would send every video the long way round.
-    expect(videoInfoFromPlayerResponse("abc", player({ playabilityStatus: { status: "OK" } })).playableInEmbed).toBe(null);
-    expect(videoInfoFromPlayerResponse("abc", player({})).playableInEmbed).toBe(null);
+    expect(videoInfoFromPlayerResponse("abc", player({ playabilityStatus: { status: "OK" } })).embeddable).toBe(null);
+    expect(videoInfoFromPlayerResponse("abc", player({})).embeddable).toBe(null);
   });
 
   test("the detail block is read too, since that is where it sometimes sits", () => {
     const info = videoInfoFromPlayerResponse("abc", {
       videoDetails: { videoId: "abc", title: "A video", channelId: "UC1", author: "Someone", shortDescription: "", playableInEmbed: false },
     });
-    expect(info.playableInEmbed).toBe(false);
+    expect(info.embeddable).toBe(false);
   });
 });
 

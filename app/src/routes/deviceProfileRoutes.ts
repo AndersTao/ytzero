@@ -45,7 +45,7 @@ export function registerDeviceProfileRoutes(api: Api, access: DeviceProfileRoute
     c.header("Cache-Control", "no-store");
     const current = await pinnedSession(c, true);
     if (!current) return c.json({ error: "unauthenticated" }, 401);
-    const { id, child_lock_pin } = await c.req.json().catch(() => ({}));
+    const { id, child_lock_pin } = await c.req.json<Record<string, any>>().catch((): Record<string, any> => ({}));
     const targetId = Number(id);
     if (!Number.isSafeInteger(targetId) || targetId < 1) return c.json({ error: "invalid profile id" }, 400);
     const target = current.session.scope === "profile" ? await deviceSessionFor(current.token, targetId) : null;

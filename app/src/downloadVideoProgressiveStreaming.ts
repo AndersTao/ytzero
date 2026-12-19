@@ -1,3 +1,4 @@
+import { recordYtdlpRun, youtubeTraffic } from "./youtubeTraffic";
 import { audioRangeHeader, parseAudioRange, parseAudioUnsatisfiedTotal, validateAudioRangeResponse } from "./audioRange";
 import { fetchGoogleVideoResponse, safeGoogleVideoUrl } from "./audioUpstreamUrl";
 import { downloadCookieAttempts, isAnonymousAddressRefusal, recordDownloadAttempt } from "./downloadStrategy";
@@ -77,6 +78,7 @@ export function createDownloadVideoProgressiveStreaming(dependencies: Dependenci
       "--print", "%(http_headers)j",
       ...potArgsFor(useCookies),
     ];
+    await youtubeTraffic.acquire();
     let proc: ReturnType<typeof Bun.spawn>;
     try {
       proc = spawn([YTDLP, ...ytdlpAttemptArgs(args, useCookies, useCookies ? downloadCookiesFile(userId) : null)], { stdout: "pipe", stderr: "pipe" });
@@ -88,6 +90,7 @@ export function createDownloadVideoProgressiveStreaming(dependencies: Dependenci
         new Response(proc.stdout as ReadableStream<Uint8Array>).text(),
         new Response(proc.stderr as ReadableStream<Uint8Array>).text(), proc.exited,
       ]);
+      recordYtdlpRun(code, stderr);
       if (signal.aborted || code !== 0) {
         return { source: null, refused: !useCookies && isAnonymousAddressRefusal(stderr) };
       }

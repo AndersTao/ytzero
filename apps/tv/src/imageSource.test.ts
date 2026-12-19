@@ -1,11 +1,52 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { YtZeroApi } from "./api";
 import { imageSourceWithHeaders } from "./imageSource";
 
-test("an image source keeps its headers and arrives in the shape both platforms read", () => {
-  const source = { uri: "https://instance.example/api/img?u=x", headers: { Authorization: "Bearer token" } };
-  expect(imageSourceWithHeaders(source)).toEqual([source]);
+describe("TV image authorization", () => {
+  const api = new YtZeroApi("https://tv.example", "private-bearer");
+
+  test("sends the bearer to protected images on the configured instance", () => {
+    expect(api.avatarSource("/api/profiles/1/avatar")).toEqual({
+      uri: "https://tv.example/api/profiles/1/avatar",
+      headers: { Authorization: "Bearer private-bearer" },
+    });
+  });
+
+  test("never sends the bearer to an external image origin", () => {
+    expect(api.avatarSource("https://images.example/avatar.png")).toEqual({ uri: "https://images.example/avatar.png" });
+    expect(api.thumbnailSource("//images.example/thumbnail.png")).toEqual({ uri: "https://images.example/thumbnail.png" });
+  });
+});
+
+describe("TV image source shape", () => {
+  test("keeps the headers and arrives in the shape both platforms read", () => {
+    const source = { uri: "https://instance.example/api/img?u=x", headers: { Authorization: "Bearer token" } };
+    expect(imageSourceWithHeaders(source)).toEqual([source]);
+  });
+
+  test("every image hands its source over in that shape, so none loses the bearer on Android", () => {
+    const offenders: string[] = [];
+    for (const file of sourceFiles(new URL("../src", import.meta.url).pathname)) {
+      for (const expression of imageSourceExpressions(readFileSync(file, "utf8"))) {
+        if (!expression.startsWith("imageSourceWithHeaders(")) offenders.push(`${file}: source={${expression}}`);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  test("the scan reads a source expression whole, including one that nests braces", () => {
+    const text = `
+      <Image source={api.thumbnailSource(video.thumbnail)} style={styles.image} />
+      <Animated.Image source={failed ? fallback : { uri, headers: { Authorization: token } }} />
+      <ImageBackground source={notAnImageElement} />
+    `;
+    expect(imageSourceExpressions(text)).toEqual([
+      "api.thumbnailSource(video.thumbnail)",
+      "failed ? fallback : { uri, headers: { Authorization: token } }",
+    ]);
+  });
 });
 
 function sourceFiles(directory: string): string[] {
@@ -18,7 +59,7 @@ function sourceFiles(directory: string): string[] {
   return found.sort();
 }
 
-/** The expression inside the `source={…}` of an image element, braces balanced. */
+/** The expression inside the `source={…}` of each image element, braces balanced. */
 function imageSourceExpressions(text: string): string[] {
   const expressions: string[] = [];
   const opening = /<(?:Animated\.)?Image(?![A-Za-z])/g;
@@ -37,25 +78,3 @@ function imageSourceExpressions(text: string): string[] {
   }
   return expressions;
 }
-
-test("every image hands its source over in that shape, so none of them loses the bearer", () => {
-  const offenders: string[] = [];
-  for (const file of sourceFiles(new URL("../src", import.meta.url).pathname)) {
-    for (const expression of imageSourceExpressions(readFileSync(file, "utf8"))) {
-      if (!expression.startsWith("imageSourceWithHeaders(")) offenders.push(`${file}: source={${expression}}`);
-    }
-  }
-  expect(offenders).toEqual([]);
-});
-
-test("the scan reads a source expression whole, including one that nests braces", () => {
-  const text = `
-    <Image source={api.thumbnailSource(video.thumbnail)} style={styles.image} />
-    <Animated.Image source={failed ? fallback : { uri, headers: { Authorization: token } }} />
-    <ImageBackground source={notAnImageElement} />
-  `;
-  expect(imageSourceExpressions(text)).toEqual([
-    "api.thumbnailSource(video.thumbnail)",
-    "failed ? fallback : { uri, headers: { Authorization: token } }",
-  ]);
-});

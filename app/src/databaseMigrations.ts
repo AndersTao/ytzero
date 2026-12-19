@@ -1,6 +1,7 @@
 import type { AsyncDatabaseClient } from "./databaseClient";
 import type { DatabaseEngine } from "./databaseConfig";
 import type { CanonicalSchemaFile } from "./canonicalSchema";
+import { FORK_DATABASE_MIGRATIONS } from "./forkDatabaseMigrations";
 
 export { CANONICAL_SCHEMA_FILES } from "./canonicalSchema";
 
@@ -145,22 +146,10 @@ export const DATABASE_MIGRATIONS: readonly DatabaseMigration[] = [
   {
     version: 7,
     name: "profile-video-bookmarks",
-    /*
-     * Upstream's, arriving late and therefore last.
-     *
-     * It was written as version 7, which this fork had already given to a
-     * migration of its own — and a version number is not ours to reuse: it is
-     * recorded in every database that has applied it, and the loader refuses to
-     * start when a recorded version comes back under another name. So it keeps
-     * its name, which is what upstream's own bookkeeping cares about, and takes
-     * the next free number here.
-     */
     schemaHashes: {
-      "app/src/schema.sql": "e2bb9ff9d518d3294bb4ab20dd160570734b0b222e05dd9b42846e74df3b573c",
+      "app/src/schema.sql": "f31623dbbbed52b89026cfeaa80cd1e84d455242a9b78c426ebee60af463a0e8",
       "app/src/channelPostsSchema.sql": "70a7df33bf373524cf6cd0687e46d7987a7cd90a2619fd9586d12d6f940d45a5",
       "app/src/tubeArchivistSchema.sql": "30b7c3fc889aedc977e2e5cd834cfd48d9e51870530213433359ed24333e03a0",
-      "app/src/dailymotionSchema.sql": "6e43314a30a4f5038dfd3cc2f44df69dc48090be8c68be4315090846259cdc7a",
-      "app/src/invidiousSchema.sql": "4f77a9670470989f8822b8cc02cc36e073fa57edb20cd81804bf2af4ca3a415b",
     },
     sqlite: [
       { kind: "sql", statement: `CREATE TABLE IF NOT EXISTS bookmarks (id INTEGER PRIMARY KEY AUTOINCREMENT, portable_uuid TEXT NOT NULL UNIQUE, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, video_id TEXT NOT NULL REFERENCES videos(video_id) ON DELETE CASCADE, position_seconds REAL NOT NULL DEFAULT 0 CHECK (position_seconds >= 0), description TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE (user_id, video_id))` },
@@ -176,18 +165,10 @@ export const DATABASE_MIGRATIONS: readonly DatabaseMigration[] = [
   {
     version: 8,
     name: "shorts-classification-retry",
-    /*
-     * Upstream's, arriving after this fork had already used the number it was
-     * written with. The name is what its own bookkeeping keys on, and it keeps
-     * that; the number is the next free one here, because a version already
-     * recorded in a database cannot come back under another name.
-     */
     schemaHashes: {
-      "app/src/schema.sql": "14d373d90d40e6b2e37828dcbf7bbf11d39e630f6473afa566df1a7566885b2f",
+      "app/src/schema.sql": "b8b7d541e396d5fe9a6b9e259996e92a2636a282467b27068404d6d57aea58e6",
       "app/src/channelPostsSchema.sql": "70a7df33bf373524cf6cd0687e46d7987a7cd90a2619fd9586d12d6f940d45a5",
       "app/src/tubeArchivistSchema.sql": "30b7c3fc889aedc977e2e5cd834cfd48d9e51870530213433359ed24333e03a0",
-      "app/src/dailymotionSchema.sql": "6e43314a30a4f5038dfd3cc2f44df69dc48090be8c68be4315090846259cdc7a",
-      "app/src/invidiousSchema.sql": "4f77a9670470989f8822b8cc02cc36e073fa57edb20cd81804bf2af4ca3a415b",
     },
     sqlite: [
       // These legacy catalog columns predate cross-database migrations. Keep
@@ -212,11 +193,9 @@ export const DATABASE_MIGRATIONS: readonly DatabaseMigration[] = [
     version: 100,
     name: "bookmarks-per-video",
     schemaHashes: {
-      "app/src/schema.sql": "12df87aa9603815bf6917c518829129e2876a388c6603f4db2b1f2469416bcf7",
+      "app/src/schema.sql": "f31623dbbbed52b89026cfeaa80cd1e84d455242a9b78c426ebee60af463a0e8",
       "app/src/channelPostsSchema.sql": "70a7df33bf373524cf6cd0687e46d7987a7cd90a2619fd9586d12d6f940d45a5",
       "app/src/tubeArchivistSchema.sql": "30b7c3fc889aedc977e2e5cd834cfd48d9e51870530213433359ed24333e03a0",
-      "app/src/dailymotionSchema.sql": "6e43314a30a4f5038dfd3cc2f44df69dc48090be8c68be4315090846259cdc7a",
-      "app/src/invidiousSchema.sql": "4f77a9670470989f8822b8cc02cc36e073fa57edb20cd81804bf2af4ca3a415b",
     },
     sqlite: [
       { kind: "sql", statement: "CREATE TABLE bookmarks_multi (id INTEGER PRIMARY KEY AUTOINCREMENT, portable_uuid TEXT NOT NULL UNIQUE, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, video_id TEXT NOT NULL REFERENCES videos(video_id) ON DELETE CASCADE, position_seconds REAL NOT NULL DEFAULT 0 CHECK (position_seconds >= 0), description TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')))" },
@@ -291,11 +270,9 @@ export const DATABASE_MIGRATIONS: readonly DatabaseMigration[] = [
     version: 104,
     name: "profile-notification-preferences",
     schemaHashes: {
-      "app/src/schema.sql": "b65798f0153fa8b89e712a0bb6bf7673d347b3f85283f2724b88d7dc97908bc0",
+      "app/src/schema.sql": "8c0bc0ca87a8b3ad0ca28d09f3ec500d6463427899476fa6414097fae737b777",
       "app/src/channelPostsSchema.sql": "70a7df33bf373524cf6cd0687e46d7987a7cd90a2619fd9586d12d6f940d45a5",
       "app/src/tubeArchivistSchema.sql": "30b7c3fc889aedc977e2e5cd834cfd48d9e51870530213433359ed24333e03a0",
-      "app/src/dailymotionSchema.sql": "6e43314a30a4f5038dfd3cc2f44df69dc48090be8c68be4315090846259cdc7a",
-      "app/src/invidiousSchema.sql": "4f77a9670470989f8822b8cc02cc36e073fa57edb20cd81804bf2af4ca3a415b",
     },
     sqlite: [
       { kind: "sql", statement: "CREATE TABLE IF NOT EXISTS notification_preferences (user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, kind TEXT NOT NULL, source_id TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL CHECK (enabled IN (0,1)), PRIMARY KEY (user_id,kind,source_id))" },
@@ -405,11 +382,9 @@ export const DATABASE_MIGRATIONS: readonly DatabaseMigration[] = [
     version: 109,
     name: "playlist-offline-policies",
     schemaHashes: {
-      "app/src/schema.sql": "6b8585b9b2846592da2dbe05abd3030a7effa8edca522a07b827f177cff7853c",
+      "app/src/schema.sql": "910b1ab5aabd47f187b2d0119bf61278ab0b5571741719c73a04e3b6536a0114",
       "app/src/channelPostsSchema.sql": "70a7df33bf373524cf6cd0687e46d7987a7cd90a2619fd9586d12d6f940d45a5",
       "app/src/tubeArchivistSchema.sql": "30b7c3fc889aedc977e2e5cd834cfd48d9e51870530213433359ed24333e03a0",
-      "app/src/dailymotionSchema.sql": "6e43314a30a4f5038dfd3cc2f44df69dc48090be8c68be4315090846259cdc7a",
-      "app/src/invidiousSchema.sql": "4f77a9670470989f8822b8cc02cc36e073fa57edb20cd81804bf2af4ca3a415b",
     },
     sqlite: [
       { kind: "add-column", table: "user_playlists", column: "offline_policy", definition: "TEXT NOT NULL DEFAULT 'none' CHECK (offline_policy IN ('none', 'download', 'keep'))" },
@@ -502,11 +477,9 @@ export const DATABASE_MIGRATIONS: readonly DatabaseMigration[] = [
     version: 114,
     name: "tubearchivist-two-way-watched",
     schemaHashes: {
-      "app/src/schema.sql": "dfc1bd7be0f6c01a79fc5146b25f623f3e0e0824e5877642673d3fb1f1fe91fe",
+      "app/src/schema.sql": "b3eed272dc7687831970765bc2c12f023e72ac3809e71626cf5b078a8d56d026",
       "app/src/channelPostsSchema.sql": "70a7df33bf373524cf6cd0687e46d7987a7cd90a2619fd9586d12d6f940d45a5",
       "app/src/tubeArchivistSchema.sql": "31e77b7af023276f38d1075b0a5a2197fef150513f010b90bab5909971871056",
-      "app/src/dailymotionSchema.sql": "6e43314a30a4f5038dfd3cc2f44df69dc48090be8c68be4315090846259cdc7a",
-      "app/src/invidiousSchema.sql": "4f77a9670470989f8822b8cc02cc36e073fa57edb20cd81804bf2af4ca3a415b",
     },
     sqlite: [
       { kind: "sql", statement: "CREATE TABLE IF NOT EXISTS tube_archivist_imported_watched (user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, video_id TEXT NOT NULL REFERENCES tube_archivist_items(video_id) ON DELETE CASCADE, PRIMARY KEY (user_id, video_id))" },
@@ -521,11 +494,9 @@ export const DATABASE_MIGRATIONS: readonly DatabaseMigration[] = [
     version: 115,
     name: "public-share-links",
     schemaHashes: {
-      "app/src/schema.sql": "5eae0e1169bde7f7d33e99e371493dc5dbcf99cf69fb3e85587d61eaad33d78f",
+      "app/src/schema.sql": "7cc9b23b227d3cc3be8ec33051d4f943dda4df2a29e7d3e3c62edd8775100a9a",
       "app/src/channelPostsSchema.sql": "70a7df33bf373524cf6cd0687e46d7987a7cd90a2619fd9586d12d6f940d45a5",
       "app/src/tubeArchivistSchema.sql": "31e77b7af023276f38d1075b0a5a2197fef150513f010b90bab5909971871056",
-      "app/src/dailymotionSchema.sql": "6e43314a30a4f5038dfd3cc2f44df69dc48090be8c68be4315090846259cdc7a",
-      "app/src/invidiousSchema.sql": "4f77a9670470989f8822b8cc02cc36e073fa57edb20cd81804bf2af4ca3a415b",
     },
     sqlite: [
       { kind: "sql", statement: "CREATE TABLE IF NOT EXISTS public_share_policy (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0,1)), updated_at TEXT NOT NULL DEFAULT (datetime('now')))" },
@@ -559,11 +530,9 @@ export const DATABASE_MIGRATIONS: readonly DatabaseMigration[] = [
     version: 117,
     name: "child-download-requests",
     schemaHashes: {
-      "app/src/schema.sql": "7b1a9ae6674b59658731c7e60a776662c2edf0cbb0fb0037c123b98385e67301",
+      "app/src/schema.sql": "cf2cc11b4a97a1ddfa26c59a70fe85d4def98829258b64228d591b0ee77e25ca",
       "app/src/channelPostsSchema.sql": "70a7df33bf373524cf6cd0687e46d7987a7cd90a2619fd9586d12d6f940d45a5",
       "app/src/tubeArchivistSchema.sql": "31e77b7af023276f38d1075b0a5a2197fef150513f010b90bab5909971871056",
-      "app/src/dailymotionSchema.sql": "6e43314a30a4f5038dfd3cc2f44df69dc48090be8c68be4315090846259cdc7a",
-      "app/src/invidiousSchema.sql": "4f77a9670470989f8822b8cc02cc36e073fa57edb20cd81804bf2af4ca3a415b",
     },
     sqlite: [
       { kind: "sql", statement: "CREATE TABLE IF NOT EXISTS child_download_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, video_id TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', auto INTEGER NOT NULL DEFAULT 0, resolved_by INTEGER REFERENCES users(id) ON DELETE SET NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), resolved_at TEXT)" },
@@ -577,377 +546,146 @@ export const DATABASE_MIGRATIONS: readonly DatabaseMigration[] = [
     ],
   },
   {
-    version: 201,
-    name: "related-video-panel",
+    version: 118,
+    name: "video-embed-availability",
     schemaHashes: {
-      "app/src/schema.sql": "ba49323d51e8391889173a4851aea0b8d536a714e5d048b63981b5be851f4bae",
-      "app/src/channelPostsSchema.sql": "70a7df33bf373524cf6cd0687e46d7987a7cd90a2619fd9586d12d6f940d45a5",
-      "app/src/tubeArchivistSchema.sql": "30b7c3fc889aedc977e2e5cd834cfd48d9e51870530213433359ed24333e03a0",
-    },
-    sqlite: [
-      { kind: "sql", statement: `CREATE TABLE IF NOT EXISTS video_related (video_id TEXT PRIMARY KEY REFERENCES videos(video_id) ON DELETE CASCADE, payload TEXT NOT NULL, fetched_at TEXT NOT NULL DEFAULT (datetime('now')))` },
-    ],
-    postgres: [
-      { kind: "sql", statement: `CREATE TABLE IF NOT EXISTS video_related (video_id TEXT PRIMARY KEY REFERENCES videos(video_id) ON DELETE CASCADE, payload TEXT NOT NULL, fetched_at TEXT NOT NULL DEFAULT to_char(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'))` },
-    ],
-  },
-  {
-    version: 202,
-    name: "related-video-panel-per-profile",
-    schemaHashes: {
-      "app/src/schema.sql": "0657ff8e5ed18b9370c6143f98bcc8140d9eaf60f5f32bc6a341f870f5084775",
-      "app/src/channelPostsSchema.sql": "70a7df33bf373524cf6cd0687e46d7987a7cd90a2619fd9586d12d6f940d45a5",
-      "app/src/tubeArchivistSchema.sql": "30b7c3fc889aedc977e2e5cd834cfd48d9e51870530213433359ed24333e03a0",
-    },
-    // The rows already stored have no profile that could be recovered: each was
-    // fetched by whoever opened the video first, under whatever credentials
-    // were reachable then. Carrying them over would attribute one person's
-    // recommendations to everybody, which is the defect. They are dropped, and
-    // the next open fetches a panel that belongs to the reader.
-    sqlite: [
-      { kind: "sql", statement: `DROP TABLE IF EXISTS video_related` },
-      { kind: "sql", statement: `CREATE TABLE video_related (video_id TEXT NOT NULL REFERENCES videos(video_id) ON DELETE CASCADE, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, payload TEXT NOT NULL, fetched_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (video_id, user_id))` },
-    ],
-    postgres: [
-      { kind: "sql", statement: `DROP TABLE IF EXISTS video_related` },
-      { kind: "sql", statement: `CREATE TABLE video_related (video_id TEXT NOT NULL REFERENCES videos(video_id) ON DELETE CASCADE, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, payload TEXT NOT NULL, fetched_at TEXT NOT NULL DEFAULT to_char(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'), PRIMARY KEY (video_id, user_id))` },
-    ],
-  },
-  {
-    version: 203,
-    name: "video-embeddable",
-    schemaHashes: {
-      "app/src/schema.sql": "0657ff8e5ed18b9370c6143f98bcc8140d9eaf60f5f32bc6a341f870f5084775",
-      "app/src/channelPostsSchema.sql": "70a7df33bf373524cf6cd0687e46d7987a7cd90a2619fd9586d12d6f940d45a5",
-      "app/src/tubeArchivistSchema.sql": "30b7c3fc889aedc977e2e5cd834cfd48d9e51870530213433359ed24333e03a0",
-    },
-    // NULL until a watch page says otherwise: the InnerTube and embed
-    // fallbacks do not carry the answer, and an unknown must never be mistaken
-    // for a refusal — that would send every video the long way round.
-    sqlite: [
-      { kind: "add-column", table: "videos", column: "embeddable", definition: "INTEGER" },
-    ],
-    postgres: [
-      { kind: "add-column", table: "videos", column: "embeddable", definition: "INTEGER" },
-    ],
-  },
-{
-    version: 204,
-    name: "dailymotion-follows-and-progress",
-    schemaHashes: {
-      "app/src/schema.sql": "0657ff8e5ed18b9370c6143f98bcc8140d9eaf60f5f32bc6a341f870f5084775",
-      "app/src/channelPostsSchema.sql": "70a7df33bf373524cf6cd0687e46d7987a7cd90a2619fd9586d12d6f940d45a5",
-      "app/src/tubeArchivistSchema.sql": "30b7c3fc889aedc977e2e5cd834cfd48d9e51870530213433359ed24333e03a0",
-      "app/src/dailymotionSchema.sql": "6e43314a30a4f5038dfd3cc2f44df69dc48090be8c68be4315090846259cdc7a",
-    },
-    /*
-     * Two tables of its own, referencing nothing.
-     *
-     * The id spaces are deliberately unshared: a Dailymotion id in a YouTube
-     * column would be a claim about whichever video happens to spell the same.
-     * So there are no foreign keys here, and no row of theirs anywhere else —
-     * which is also what makes the feature removable by dropping these two.
-     *
-     * What is kept is the reader's relationship to a video, never the video: a
-     * position, and the instant a channel has been seen through. Titles and
-     * thumbnails stay Dailymotion's, asked for when they are needed.
-     */
-    sqlite: [
-      { kind: "sql", statement: `CREATE TABLE IF NOT EXISTS dailymotion_follows (user_id INTEGER NOT NULL, channel_id TEXT NOT NULL, screenname TEXT NOT NULL DEFAULT '', avatar TEXT NOT NULL DEFAULT '', added_at TEXT NOT NULL DEFAULT (datetime('now')), seen_through INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user_id, channel_id))` },
-      { kind: "sql", statement: `CREATE INDEX IF NOT EXISTS idx_dailymotion_follows_user ON dailymotion_follows(user_id, added_at DESC)` },
-      { kind: "sql", statement: `CREATE TABLE IF NOT EXISTS dailymotion_progress (user_id INTEGER NOT NULL, video_id TEXT NOT NULL, position_seconds REAL NOT NULL DEFAULT 0, duration_seconds REAL, watched INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (user_id, video_id))` },
-      { kind: "sql", statement: `CREATE INDEX IF NOT EXISTS idx_dailymotion_progress_user ON dailymotion_progress(user_id, updated_at DESC)` },
-    ],
-    postgres: [
-      { kind: "sql", statement: `CREATE TABLE IF NOT EXISTS dailymotion_follows (user_id INTEGER NOT NULL, channel_id TEXT NOT NULL, screenname TEXT NOT NULL DEFAULT '', avatar TEXT NOT NULL DEFAULT '', added_at TEXT NOT NULL DEFAULT (to_char(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')), seen_through INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user_id, channel_id))` },
-      { kind: "sql", statement: `CREATE INDEX IF NOT EXISTS idx_dailymotion_follows_user ON dailymotion_follows(user_id, added_at DESC)` },
-      { kind: "sql", statement: `CREATE TABLE IF NOT EXISTS dailymotion_progress (user_id INTEGER NOT NULL, video_id TEXT NOT NULL, position_seconds REAL NOT NULL DEFAULT 0, duration_seconds REAL, watched INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL DEFAULT (to_char(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')), PRIMARY KEY (user_id, video_id))` },
-      { kind: "sql", statement: `CREATE INDEX IF NOT EXISTS idx_dailymotion_progress_user ON dailymotion_progress(user_id, updated_at DESC)` },
-    ],
-  },
-  {
-    version: 205,
-    name: "invidious-client-tokens",
-    schemaHashes: {
-      "app/src/schema.sql": "0657ff8e5ed18b9370c6143f98bcc8140d9eaf60f5f32bc6a341f870f5084775",
-      "app/src/channelPostsSchema.sql": "70a7df33bf373524cf6cd0687e46d7987a7cd90a2619fd9586d12d6f940d45a5",
-      "app/src/tubeArchivistSchema.sql": "30b7c3fc889aedc977e2e5cd834cfd48d9e51870530213433359ed24333e03a0",
-      "app/src/dailymotionSchema.sql": "6e43314a30a4f5038dfd3cc2f44df69dc48090be8c68be4315090846259cdc7a",
-      "app/src/invidiousSchema.sql": "4f77a9670470989f8822b8cc02cc36e073fa57edb20cd81804bf2af4ca3a415b",
-    },
-    /*
-     * One table, referencing nothing.
-     *
-     * A client speaking the Invidious dialect authenticates by presenting a
-     * token, and what is kept is a keyed hash of it: enough to recognise it on
-     * sight, not enough to reconstruct it. One per profile, so minting a second
-     * replaces the first — which is what revocation is here, and why the row is
-     * keyed by the profile rather than by the token.
-     *
-     * No foreign key to users, for the same reason the Dailymotion tables have
-     * none: the feature has to be removable by dropping this table alone.
-     */
-    sqlite: [
-      { kind: "sql", statement: `CREATE TABLE IF NOT EXISTS invidious_tokens (user_id INTEGER NOT NULL PRIMARY KEY, token_hash TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), last_used_at TEXT)` },
-      { kind: "sql", statement: `CREATE UNIQUE INDEX IF NOT EXISTS idx_invidious_tokens_hash ON invidious_tokens(token_hash)` },
-    ],
-    postgres: [
-      { kind: "sql", statement: `CREATE TABLE IF NOT EXISTS invidious_tokens (user_id INTEGER NOT NULL PRIMARY KEY, token_hash TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (to_char(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')), last_used_at TEXT)` },
-      { kind: "sql", statement: `CREATE UNIQUE INDEX IF NOT EXISTS idx_invidious_tokens_hash ON invidious_tokens(token_hash)` },
-    ],
-  },
-  {
-    version: 206,
-    name: "video-original-titles",
-    schemaHashes: {
-      "app/src/schema.sql": "7b1a9ae6674b59658731c7e60a776662c2edf0cbb0fb0037c123b98385e67301",
+      "app/src/schema.sql": "27d4e14b58f20d7c28b4319aa19ebe49bcf06bbbaeec7b96141e55abe18c18bc",
       "app/src/channelPostsSchema.sql": "70a7df33bf373524cf6cd0687e46d7987a7cd90a2619fd9586d12d6f940d45a5",
       "app/src/tubeArchivistSchema.sql": "31e77b7af023276f38d1075b0a5a2197fef150513f010b90bab5909971871056",
-      "app/src/dailymotionSchema.sql": "6e43314a30a4f5038dfd3cc2f44df69dc48090be8c68be4315090846259cdc7a",
-      "app/src/invidiousSchema.sql": "4f77a9670470989f8822b8cc02cc36e073fa57edb20cd81804bf2af4ca3a415b",
     },
-    /*
-     * One column, and it is never shown to anybody.
-     *
-     * `title` is what a reader here sees, and YouTube translates a title into
-     * whatever language the request asks for — so on a French instance a
-     * Japanese video can and should be listed under its French title. The
-     * trouble is that the sources which do not translate keep writing over it:
-     * the channel feed and oEmbed both hand back what the uploader wrote, and
-     * neither can tell "this upload was renamed" from "this title was
-     * translated here".
-     *
-     * Remembering the untranslated title answers that question without asking
-     * anybody anything: the feed's title against this one is a rename, and the
-     * feed's title against `title` is nothing at all.
-     */
     sqlite: [
-      { kind: "add-column", table: "videos", column: "title_original", definition: "TEXT" },
+      { kind: "add-column", table: "videos", column: "embeddable", definition: "INTEGER CHECK (embeddable IS NULL OR embeddable IN (0, 1))" },
     ],
     postgres: [
-      { kind: "add-column", table: "videos", column: "title_original", definition: "TEXT" },
+      { kind: "add-column", table: "videos", column: "embeddable", definition: "INTEGER CHECK (embeddable IS NULL OR embeddable IN (0, 1))" },
     ],
   },
   {
-    version: 207,
-    name: "websub-subscriptions",
+    version: 119,
+    name: "video-uploader-title",
     schemaHashes: {
-      "app/src/schema.sql": "7b1a9ae6674b59658731c7e60a776662c2edf0cbb0fb0037c123b98385e67301",
+      "app/src/schema.sql": "a5becf485df9a9cd9928af42dae76bf3416002af202c22ccf1751420b10b5c89",
       "app/src/channelPostsSchema.sql": "70a7df33bf373524cf6cd0687e46d7987a7cd90a2619fd9586d12d6f940d45a5",
       "app/src/tubeArchivistSchema.sql": "31e77b7af023276f38d1075b0a5a2197fef150513f010b90bab5909971871056",
-      "app/src/dailymotionSchema.sql": "6e43314a30a4f5038dfd3cc2f44df69dc48090be8c68be4315090846259cdc7a",
-      "app/src/invidiousSchema.sql": "4f77a9670470989f8822b8cc02cc36e073fa57edb20cd81804bf2af4ca3a415b",
-      "app/src/websubSchema.sql": "89b7db61d2e146ba8f80d5994a80704af4519c02a94a540a4cfd8acee0cc4e99",
     },
-    /*
-     * One table, referencing nothing: the channels this instance has asked
-     * YouTube's WebSub hub to push, with the secret each notification is
-     * signed with and the lease the hub granted. Removable on its own, like
-     * the other optional features.
-     */
     sqlite: [
-      { kind: "sql", statement: `CREATE TABLE IF NOT EXISTS websub_subscriptions (channel_id TEXT NOT NULL PRIMARY KEY, secret TEXT NOT NULL, callback_url TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending', requested_at TEXT, verified_at TEXT, lease_expires_at TEXT, retry_after TEXT, last_notification_at TEXT, last_error TEXT)` },
-      { kind: "sql", statement: `CREATE INDEX IF NOT EXISTS idx_websub_subscriptions_state ON websub_subscriptions(state)` },
+      { kind: "add-column", table: "videos", column: "uploader_title", definition: "TEXT" },
     ],
     postgres: [
-      { kind: "sql", statement: `CREATE TABLE IF NOT EXISTS websub_subscriptions (channel_id TEXT NOT NULL PRIMARY KEY, secret TEXT NOT NULL, callback_url TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending', requested_at TEXT, verified_at TEXT, lease_expires_at TEXT, retry_after TEXT, last_notification_at TEXT, last_error TEXT)` },
-      { kind: "sql", statement: `CREATE INDEX IF NOT EXISTS idx_websub_subscriptions_state ON websub_subscriptions(state)` },
+      { kind: "add-column", table: "videos", column: "uploader_title", definition: "TEXT" },
     ],
   },
   {
-    version: 208,
-    name: "channel-live-feed-visibility",
+    version: 120,
+    name: "folder-backed-local-channels",
     schemaHashes: {
-      "app/src/schema.sql": "f079d9bc13754dc96fdcc5ab3ee3781f285cba161c3e702a58c4f041e56c0404",
+      "app/src/schema.sql": "a5becf485df9a9cd9928af42dae76bf3416002af202c22ccf1751420b10b5c89",
       "app/src/channelPostsSchema.sql": "70a7df33bf373524cf6cd0687e46d7987a7cd90a2619fd9586d12d6f940d45a5",
       "app/src/tubeArchivistSchema.sql": "31e77b7af023276f38d1075b0a5a2197fef150513f010b90bab5909971871056",
-      "app/src/dailymotionSchema.sql": "6e43314a30a4f5038dfd3cc2f44df69dc48090be8c68be4315090846259cdc7a",
-      "app/src/invidiousSchema.sql": "4f77a9670470989f8822b8cc02cc36e073fa57edb20cd81804bf2af4ca3a415b",
-      "app/src/websubSchema.sql": "89b7db61d2e146ba8f80d5994a80704af4519c02a94a540a4cfd8acee0cc4e99",
+      "app/src/localChannelsSchema.sql": "438e6509240f34971d68c43ff8981b9338ef4e8c10ebd35727104d27a001fa4b",
     },
-    /*
-     * One column on a profile's channel preferences: whether that channel's
-     * livestreams are left out of the feed. NULL is "default", the profile's
-     * own rule, so every existing row keeps behaving as it did.
-     */
     sqlite: [
-      { kind: "add-column", table: "user_channels", column: "live_feed_visibility", definition: "TEXT" },
+      { kind: "sql", statement: "CREATE TABLE IF NOT EXISTS local_channels (channel_id TEXT PRIMARY KEY REFERENCES channels(channel_id) ON DELETE CASCADE, folder_path TEXT NOT NULL UNIQUE, last_scanned_at TEXT)" },
+      { kind: "sql", statement: "CREATE TABLE IF NOT EXISTS local_videos (video_id TEXT PRIMARY KEY REFERENCES videos(video_id) ON DELETE CASCADE, channel_id TEXT NOT NULL REFERENCES local_channels(channel_id) ON DELETE CASCADE, file_name TEXT NOT NULL, size_bytes INTEGER NOT NULL, modified_at_ms INTEGER NOT NULL, UNIQUE(channel_id, file_name))" },
+      { kind: "sql", statement: "CREATE INDEX IF NOT EXISTS idx_local_videos_channel ON local_videos(channel_id)" },
     ],
     postgres: [
-      { kind: "add-column", table: "user_channels", column: "live_feed_visibility", definition: "TEXT" },
+      { kind: "sql", statement: "CREATE TABLE IF NOT EXISTS local_channels (channel_id TEXT PRIMARY KEY REFERENCES channels(channel_id) ON DELETE CASCADE, folder_path TEXT NOT NULL UNIQUE, last_scanned_at TEXT)" },
+      { kind: "sql", statement: "CREATE TABLE IF NOT EXISTS local_videos (video_id TEXT PRIMARY KEY REFERENCES videos(video_id) ON DELETE CASCADE, channel_id TEXT NOT NULL REFERENCES local_channels(channel_id) ON DELETE CASCADE, file_name TEXT NOT NULL, size_bytes BIGINT NOT NULL, modified_at_ms BIGINT NOT NULL, UNIQUE(channel_id, file_name))" },
+      { kind: "sql", statement: "CREATE INDEX IF NOT EXISTS idx_local_videos_channel ON local_videos(channel_id)" },
     ],
   },
   {
-    version: 209,
-    name: "device-session-groups",
+    version: 121,
+    name: "download-rule-max-duration",
     schemaHashes: {
-      "app/src/schema.sql": "30a219499daeed6987bbbc622ef57351ad8adc667d72e3215f31844280242ddc",
+      "app/src/schema.sql": "e25fd93d4328f13fd40acb64ccac6e3e1119297cd678ced164217af7d5139d92",
       "app/src/channelPostsSchema.sql": "70a7df33bf373524cf6cd0687e46d7987a7cd90a2619fd9586d12d6f940d45a5",
       "app/src/tubeArchivistSchema.sql": "31e77b7af023276f38d1075b0a5a2197fef150513f010b90bab5909971871056",
-      "app/src/dailymotionSchema.sql": "6e43314a30a4f5038dfd3cc2f44df69dc48090be8c68be4315090846259cdc7a",
-      "app/src/invidiousSchema.sql": "4f77a9670470989f8822b8cc02cc36e073fa57edb20cd81804bf2af4ca3a415b",
-      "app/src/websubSchema.sql": "89b7db61d2e146ba8f80d5994a80704af4519c02a94a540a4cfd8acee0cc4e99",
+      "app/src/localChannelsSchema.sql": "438e6509240f34971d68c43ff8981b9338ef4e8c10ebd35727104d27a001fa4b",
     },
-    /*
-     * One column on the instance-local sessions: the sessions a TV paired for
-     * several profiles share a group, so it can move between them without
-     * pairing again. NULL is a session of its own, as every existing one is.
-     */
     sqlite: [
-      { kind: "add-column", table: "auth_sessions", column: "device_group", definition: "TEXT" },
-      { kind: "sql", statement: "CREATE INDEX IF NOT EXISTS idx_auth_sessions_device_group ON auth_sessions(device_group)" },
+      { kind: "add-column", table: "download_rules", column: "max_duration_seconds", definition: "INTEGER NOT NULL DEFAULT 0" },
     ],
     postgres: [
-      { kind: "add-column", table: "auth_sessions", column: "device_group", definition: "TEXT" },
-      { kind: "sql", statement: "CREATE INDEX IF NOT EXISTS idx_auth_sessions_device_group ON auth_sessions(device_group)" },
-    ],
-  },  {
-    version: 210,
-    name: "device-session-names",
-    schemaHashes: {
-      "app/src/schema.sql": "04a51fc4bf3531dc29b8a959fa81e2c31dd4d919e7b713137bc8143d6a6a4a52",
-      "app/src/channelPostsSchema.sql": "70a7df33bf373524cf6cd0687e46d7987a7cd90a2619fd9586d12d6f940d45a5",
-      "app/src/tubeArchivistSchema.sql": "31e77b7af023276f38d1075b0a5a2197fef150513f010b90bab5909971871056",
-      "app/src/dailymotionSchema.sql": "6e43314a30a4f5038dfd3cc2f44df69dc48090be8c68be4315090846259cdc7a",
-      "app/src/invidiousSchema.sql": "4f77a9670470989f8822b8cc02cc36e073fa57edb20cd81804bf2af4ca3a415b",
-      "app/src/websubSchema.sql": "89b7db61d2e146ba8f80d5994a80704af4519c02a94a540a4cfd8acee0cc4e99",
-    },
-    /*
-     * A session made by signing a phone, tablet or TV in with a code keeps
-     * the name it was approved under and what it is, for Settings → Devices.
-     * NULL is a browser's own sign-in, as every existing session is.
-     */
-    sqlite: [
-      { kind: "add-column", table: "auth_sessions", column: "device_name", definition: "TEXT" },
-      { kind: "add-column", table: "auth_sessions", column: "device_kind", definition: "TEXT" },
-    ],
-    postgres: [
-      { kind: "add-column", table: "auth_sessions", column: "device_name", definition: "TEXT" },
-      { kind: "add-column", table: "auth_sessions", column: "device_kind", definition: "TEXT" },
-    ],
-  },  {
-    version: 211,
-    name: "named-client-tokens",
-    schemaHashes: {
-      "app/src/schema.sql": "04a51fc4bf3531dc29b8a959fa81e2c31dd4d919e7b713137bc8143d6a6a4a52",
-      "app/src/channelPostsSchema.sql": "70a7df33bf373524cf6cd0687e46d7987a7cd90a2619fd9586d12d6f940d45a5",
-      "app/src/tubeArchivistSchema.sql": "31e77b7af023276f38d1075b0a5a2197fef150513f010b90bab5909971871056",
-      "app/src/dailymotionSchema.sql": "6e43314a30a4f5038dfd3cc2f44df69dc48090be8c68be4315090846259cdc7a",
-      "app/src/invidiousSchema.sql": "3f22e8a55aea8a6be6cb5251d60a72702ed1d255b8e22aa61b640e1ce0639946",
-      "app/src/websubSchema.sql": "89b7db61d2e146ba8f80d5994a80704af4519c02a94a540a4cfd8acee0cc4e99",
-    },
-    /*
-     * A profile held one client token, so a second app meant replacing it and
-     * signing the first out. Now it holds several, each under a name. The one
-     * a profile has carries over unnamed, still signed in wherever it is used.
-     */
-    sqlite: [
-      { kind: "sql", statement: `CREATE TABLE IF NOT EXISTS client_tokens (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, name TEXT NOT NULL DEFAULT '', token_hash TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), last_used_at TEXT)` },
-      { kind: "sql", statement: `CREATE UNIQUE INDEX IF NOT EXISTS idx_client_tokens_hash ON client_tokens(token_hash)` },
-      { kind: "sql", statement: `CREATE INDEX IF NOT EXISTS idx_client_tokens_user ON client_tokens(user_id)` },
-      { kind: "sql", statement: `INSERT INTO client_tokens (user_id, name, token_hash, created_at, last_used_at) SELECT user_id, '', token_hash, created_at, last_used_at FROM invidious_tokens` },
-      { kind: "sql", statement: `DROP TABLE IF EXISTS invidious_tokens` },
-    ],
-    postgres: [
-      { kind: "sql", statement: `CREATE TABLE IF NOT EXISTS client_tokens (id INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, user_id INTEGER NOT NULL, name TEXT NOT NULL DEFAULT '', token_hash TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (to_char(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')), last_used_at TEXT)` },
-      { kind: "sql", statement: `CREATE UNIQUE INDEX IF NOT EXISTS idx_client_tokens_hash ON client_tokens(token_hash)` },
-      { kind: "sql", statement: `CREATE INDEX IF NOT EXISTS idx_client_tokens_user ON client_tokens(user_id)` },
-      { kind: "sql", statement: `INSERT INTO client_tokens (user_id, name, token_hash, created_at, last_used_at) SELECT user_id, '', token_hash, created_at, last_used_at FROM invidious_tokens` },
-      { kind: "sql", statement: `DROP TABLE IF EXISTS invidious_tokens` },
+      { kind: "add-column", table: "download_rules", column: "max_duration_seconds", definition: "INTEGER NOT NULL DEFAULT 0" },
     ],
   },
   {
-    version: 212,
-    name: "members-only-seen-on-playback",
+    // Indexes for request paths measured on a production-sized library: tag counts and
+    // tag-related videos, live lookups, and per-channel visible counts each scanned whole tables.
+    // idx_videos_channel_visible lives only here: is_private/is_unavailable are added after the
+    // canonical schema creates the videos table.
+    version: 122,
+    name: "read-path-indexes",
     schemaHashes: {
-      "app/src/schema.sql": "04a51fc4bf3531dc29b8a959fa81e2c31dd4d919e7b713137bc8143d6a6a4a52",
+      "app/src/schema.sql": "b2f82fccca47d83b0c2b676f16ddb91b0f867ccbe8edb623d47fa5f8a71a3e60",
       "app/src/channelPostsSchema.sql": "70a7df33bf373524cf6cd0687e46d7987a7cd90a2619fd9586d12d6f940d45a5",
       "app/src/tubeArchivistSchema.sql": "31e77b7af023276f38d1075b0a5a2197fef150513f010b90bab5909971871056",
-      "app/src/dailymotionSchema.sql": "6e43314a30a4f5038dfd3cc2f44df69dc48090be8c68be4315090846259cdc7a",
-      "app/src/invidiousSchema.sql": "3f22e8a55aea8a6be6cb5251d60a72702ed1d255b8e22aa61b640e1ce0639946",
-      "app/src/websubSchema.sql": "89b7db61d2e146ba8f80d5994a80704af4519c02a94a540a4cfd8acee0cc4e99",
+      "app/src/localChannelsSchema.sql": "438e6509240f34971d68c43ff8981b9338ef4e8c10ebd35727104d27a001fa4b",
     },
-    /*
-     * When a lookup (a playback, or the metadata pass) last found a video kept
-     * for the channel's members. The feed lists a members-first video like any
-     * other; while this is set the lookup's answer outweighs it, until a later
-     * lookup finds the video open.
-     */
     sqlite: [
-      { kind: "add-column", table: "videos", column: "members_only_seen_at", definition: "TEXT" },
+      { kind: "sql", statement: "CREATE INDEX IF NOT EXISTS idx_video_tags_tag ON video_tags(tag_id, video_id)" },
+      { kind: "sql", statement: "CREATE INDEX IF NOT EXISTS idx_channel_tags_tag ON channel_tags(tag_id, channel_id)" },
+      { kind: "sql", statement: "CREATE INDEX IF NOT EXISTS idx_videos_live_status ON videos(live_status)" },
+      { kind: "sql", statement: "CREATE INDEX IF NOT EXISTS idx_videos_channel_visible ON videos(channel_id, is_private, is_unavailable, published_at)" },
     ],
     postgres: [
-      { kind: "add-column", table: "videos", column: "members_only_seen_at", definition: "TEXT" },
+      { kind: "sql", statement: "CREATE INDEX IF NOT EXISTS idx_video_tags_tag ON video_tags(tag_id, video_id)" },
+      { kind: "sql", statement: "CREATE INDEX IF NOT EXISTS idx_channel_tags_tag ON channel_tags(tag_id, channel_id)" },
+      { kind: "sql", statement: "CREATE INDEX IF NOT EXISTS idx_videos_live_status ON videos(live_status)" },
+      { kind: "sql", statement: "CREATE INDEX IF NOT EXISTS idx_videos_channel_visible ON videos(channel_id, is_private, is_unavailable, published_at)" },
     ],
   },
   {
-    version: 213,
-    name: "scheduled-start",
+    // Opt-in Invidious-compatible API. Instance-local security state: the
+    // administrator switch, the media-link signing key and hashed client tokens.
+    version: 123,
+    name: "invidious-compat-api",
     schemaHashes: {
-      "app/src/schema.sql": "04a51fc4bf3531dc29b8a959fa81e2c31dd4d919e7b713137bc8143d6a6a4a52",
+      "app/src/schema.sql": "b2f82fccca47d83b0c2b676f16ddb91b0f867ccbe8edb623d47fa5f8a71a3e60",
       "app/src/channelPostsSchema.sql": "70a7df33bf373524cf6cd0687e46d7987a7cd90a2619fd9586d12d6f940d45a5",
       "app/src/tubeArchivistSchema.sql": "31e77b7af023276f38d1075b0a5a2197fef150513f010b90bab5909971871056",
-      "app/src/dailymotionSchema.sql": "6e43314a30a4f5038dfd3cc2f44df69dc48090be8c68be4315090846259cdc7a",
-      "app/src/invidiousSchema.sql": "3f22e8a55aea8a6be6cb5251d60a72702ed1d255b8e22aa61b640e1ce0639946",
-      "app/src/websubSchema.sql": "89b7db61d2e146ba8f80d5994a80704af4519c02a94a540a4cfd8acee0cc4e99",
+      "app/src/localChannelsSchema.sql": "438e6509240f34971d68c43ff8981b9338ef4e8c10ebd35727104d27a001fa4b",
+      "app/src/invidiousSchema.sql": "1517520947654fdd48b5458535a706ed2ad15f786ac00d4aba6d4ef89e6183df",
     },
-    /*
-     * When a premiere or scheduled stream starts, from the watch page (see
-     * videoLookupNotes.ts).
-     */
     sqlite: [
-      { kind: "add-column", table: "videos", column: "scheduled_start_at", definition: "TEXT" },
+      { kind: "sql", statement: "CREATE TABLE IF NOT EXISTS invidious_compat_policy (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0,1)), signing_secret TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT (datetime('now')))" },
+      { kind: "sql", statement: "INSERT OR IGNORE INTO invidious_compat_policy(singleton,enabled) VALUES(1,0)" },
+      { kind: "sql", statement: "CREATE TABLE IF NOT EXISTS invidious_client_tokens (id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, label TEXT NOT NULL DEFAULT '', token_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL DEFAULT (datetime('now')), last_used_at TEXT)" },
+      { kind: "sql", statement: "CREATE INDEX IF NOT EXISTS idx_invidious_client_tokens_user ON invidious_client_tokens(user_id, created_at DESC)" },
     ],
     postgres: [
-      { kind: "add-column", table: "videos", column: "scheduled_start_at", definition: "TEXT" },
+      { kind: "sql", statement: "CREATE TABLE IF NOT EXISTS invidious_compat_policy (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0,1)), signing_secret TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT to_char(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'))" },
+      { kind: "sql", statement: "INSERT INTO invidious_compat_policy(singleton,enabled) VALUES(1,0) ON CONFLICT(singleton) DO NOTHING" },
+      { kind: "sql", statement: "CREATE TABLE IF NOT EXISTS invidious_client_tokens (id TEXT PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE, label TEXT NOT NULL DEFAULT '', token_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL DEFAULT to_char(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'), last_used_at TEXT)" },
+      { kind: "sql", statement: "CREATE INDEX IF NOT EXISTS idx_invidious_client_tokens_user ON invidious_client_tokens(user_id, created_at DESC)" },
     ],
   },
   {
-    version: 214,
-    name: "members-first-opened-at",
+    // Mapped OIDC profiles are bound to the issuer and subject of the first
+    // identity that signs in to them. Instance-local security state.
+    version: 124,
+    name: "oidc-identity-binding",
     schemaHashes: {
-      "app/src/schema.sql": "04a51fc4bf3531dc29b8a959fa81e2c31dd4d919e7b713137bc8143d6a6a4a52",
+      "app/src/schema.sql": "b2f82fccca47d83b0c2b676f16ddb91b0f867ccbe8edb623d47fa5f8a71a3e60",
       "app/src/channelPostsSchema.sql": "70a7df33bf373524cf6cd0687e46d7987a7cd90a2619fd9586d12d6f940d45a5",
       "app/src/tubeArchivistSchema.sql": "31e77b7af023276f38d1075b0a5a2197fef150513f010b90bab5909971871056",
-      "app/src/dailymotionSchema.sql": "6e43314a30a4f5038dfd3cc2f44df69dc48090be8c68be4315090846259cdc7a",
-      "app/src/invidiousSchema.sql": "3f22e8a55aea8a6be6cb5251d60a72702ed1d255b8e22aa61b640e1ce0639946",
-      "app/src/websubSchema.sql": "89b7db61d2e146ba8f80d5994a80704af4519c02a94a540a4cfd8acee0cc4e99",
+      "app/src/localChannelsSchema.sql": "438e6509240f34971d68c43ff8981b9338ef4e8c10ebd35727104d27a001fa4b",
+      "app/src/invidiousSchema.sql": "1517520947654fdd48b5458535a706ed2ad15f786ac00d4aba6d4ef89e6183df",
     },
-    /*
-     * When a members-first video opened to everyone, as the recheck found it
-     * (see videoLookupNotes.ts). Its publish date is moved there, and while
-     * this is set no later listing moves it back.
-     */
     sqlite: [
-      { kind: "add-column", table: "videos", column: "public_at", definition: "TEXT" },
+      { kind: "add-column", table: "users", column: "oidc_issuer", definition: "TEXT" },
+      { kind: "add-column", table: "users", column: "oidc_sub", definition: "TEXT" },
+      { kind: "sql", statement: "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_oidc_identity ON users(oidc_issuer, oidc_sub)" },
     ],
     postgres: [
-      { kind: "add-column", table: "videos", column: "public_at", definition: "TEXT" },
+      { kind: "add-column", table: "users", column: "oidc_issuer", definition: "TEXT" },
+      { kind: "add-column", table: "users", column: "oidc_sub", definition: "TEXT" },
+      { kind: "sql", statement: "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_oidc_identity ON users(oidc_issuer, oidc_sub)" },
     ],
   },
-  {
-    version: 215,
-    name: "channel-live-checks",
-    schemaHashes: {
-      "app/src/schema.sql": "04a51fc4bf3531dc29b8a959fa81e2c31dd4d919e7b713137bc8143d6a6a4a52",
-      "app/src/channelPostsSchema.sql": "70a7df33bf373524cf6cd0687e46d7987a7cd90a2619fd9586d12d6f940d45a5",
-      "app/src/tubeArchivistSchema.sql": "31e77b7af023276f38d1075b0a5a2197fef150513f010b90bab5909971871056",
-      "app/src/dailymotionSchema.sql": "6e43314a30a4f5038dfd3cc2f44df69dc48090be8c68be4315090846259cdc7a",
-      "app/src/invidiousSchema.sql": "3f22e8a55aea8a6be6cb5251d60a72702ed1d255b8e22aa61b640e1ce0639946",
-      "app/src/websubSchema.sql": "89b7db61d2e146ba8f80d5994a80704af4519c02a94a540a4cfd8acee0cc4e99",
-    },
-    /*
-     * Whether a profile asks a followed channel every few minutes whether it
-     * is live (see liveChecks.ts). Off unless turned on, for existing
-     * channels too: their streams still arrive by push and as recordings.
-     */
-    sqlite: [
-      { kind: "add-column", table: "user_channels", column: "live_checks", definition: "INTEGER NOT NULL DEFAULT 0" },
-    ],
-    postgres: [
-      { kind: "add-column", table: "user_channels", column: "live_checks", definition: "INTEGER NOT NULL DEFAULT 0" },
-    ],
-  },
+  ...FORK_DATABASE_MIGRATIONS,
 ];
 
 function quoteIdentifier(identifier: string): string {

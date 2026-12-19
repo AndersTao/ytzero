@@ -4,6 +4,7 @@ import { api } from "../api";
 import { enforceLocalPlayerVolume } from "../localPlayerVolume";
 import { loadYouTubeApi } from "../pages/watchRuntime";
 import { createCaptionsOffGuard } from "../pages/watchCaptions";
+import { suppressPlayerTooltips } from "../playerTooltips";
 import { IconButton, Slider } from "./ui";
 import "./VideoCardHoverPreview.css";
 
@@ -67,6 +68,7 @@ export function VideoCardHoverPreview({
     let disposeCaptions: (() => void) | undefined;
     const inner = document.createElement("div");
     wrap.appendChild(inner);
+    const stopTooltips = suppressPlayerTooltips(wrap);
 
     void loadYouTubeApi().then(() => {
       if (destroyed) return;
@@ -109,6 +111,7 @@ export function VideoCardHoverPreview({
     return () => {
       destroyed = true;
       disposeCaptions?.();
+      stopTooltips();
       try { player?.destroy?.(); } catch {}
       while (wrap.firstChild) wrap.removeChild(wrap.firstChild);
     };

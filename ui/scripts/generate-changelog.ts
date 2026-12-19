@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { compareReleaseVersions, isReleaseVersion, releaseVersionKey } from "../src/releaseVersion";
+import { hasSecurityFixMarker, stripReleaseMarkers } from "../../shared/releaseMarkers";
 
 export interface ReleaseEntry {
   version: string;
@@ -8,6 +9,10 @@ export interface ReleaseEntry {
   publishedAt: string;
   url: string;
   notes: string[];
+  /** The release description as written on GitHub (GitHub-flavoured Markdown). */
+  body?: string;
+  /** The description carries the `[[security-fix]]` marker. */
+  securityFix?: boolean;
   current?: boolean;
 }
 
@@ -41,6 +46,13 @@ export function notesFromBody(body: unknown): string[] {
     .map((line) => line.trim())
     .filter((line) => /^[-*]\s+/.test(line))
     .map((line) => line.replace(/^[-*]\s+/, ""));
+}
+
+const MAX_RELEASE_BODY_CHARS = 20_000;
+
+/** The Markdown release description, bounded so one release cannot bloat the bundled changelog. */
+export function releaseBody(body: unknown): string {
+  return typeof body === "string" ? stripReleaseMarkers(body.replace(/\r\n?/g, "\n")).slice(0, MAX_RELEASE_BODY_CHARS) : "";
 }
 
 export function notesFromCompare(value: unknown): string[] {
@@ -156,7 +168,9 @@ export async function generate() {
         name: typeof release.name === "string" && release.name ? release.name : release.tag_name,
         publishedAt: typeof release.published_at === "string" ? release.published_at : "",
         url: typeof release.html_url === "string" ? release.html_url : "https://github.com/Pelski/ytzero/releases",
-        notes: notesFromBody(release.body),
+        body: releaseBody(release.body),
+        ...(typeof release.body === "string" && hasSecurityFixMarker(release.body) ? { securityFix: true } : {}),
+        notes: notesFromBody(typeof release.body === "string" ? stripReleaseMarkers(release.body) : release.body),
       }));
   } catch (error) {
     releases = sortAndDedupeReleases(await cachedReleases());

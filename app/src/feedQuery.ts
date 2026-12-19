@@ -1,8 +1,9 @@
 import { getUserSetting } from "./db";
-import { childHidesLive } from "./childTime";
+import { childHidesLive, childHidesShorts } from "./childTime";
 import { feedSortSql, filterOnlySql, followedExists, followedPlaylistExists, profileVideoOwnershipExists, tagFilterSql } from "./feedQueryFragments";
 import { feedMaxAgeCutoff } from "./feedMaxAge";
 import { pluginEnabled } from "./plugins";
+import { normalizeScheduledProgressPlacement } from "../../shared/scheduledProgressPlacement";
 
 export { feedSortSql, filterOnlySql, followedExists, followedPlaylistExists, profileVideoOwnershipExists, tagFilterSql };
 
@@ -28,6 +29,14 @@ export function keepsWatchedInFeed(userId: number): boolean {
   return getUserSetting(userId, "keep_watched_in_feed") === "1";
 }
 
+// Statuses the Continue watching shelf and its playback queue draw from. A started scheduled
+// video joins them unless the profile keeps it on the Scheduled shelf only.
+export function continueWatchingStatusSql(userId: number): string {
+  return normalizeScheduledProgressPlacement(getUserSetting(userId, "scheduled_progress_placement")) === "scheduled"
+    ? "COALESCE(uv.status, 'inbox') = 'inbox'"
+    : "COALESCE(uv.status, 'inbox') IN ('inbox', 'queued')";
+}
+
 export function shortsFeedMode(userId: number): ShortsFeedMode {
   const value = getUserSetting(userId, "show_shorts");
   return value === "disabled" || value === "1" || value === "selected" ? value : "0";
@@ -39,7 +48,11 @@ export function shortsUiVisibilitySql(userId: number, alias = "v"): string {
 
 export function appendShortsFeedVisibility(where: string[], userId: number): void {
   const mode = shortsFeedMode(userId);
-  if (mode === "disabled" || mode === "0") {
+  if (mode === "disabled") {
+    // "Disable entirely" must not show unclassified videos: until the Shorts
+    // check succeeds, an unknown format could still be a Short.
+    where.push("v.is_short = 0");
+  } else if (mode === "0") {
     where.push("COALESCE(v.is_short, 0) = 0");
   } else if (mode === "selected") {
     where.push(`(
@@ -114,6 +127,8 @@ export function feedVisibilityWhere(
     } else if (shortsParam !== "1") {
       appendShortsFeedVisibility(where, uid);
     }
+    // A parent's "hide Shorts" is not the child's to override with a query parameter.
+    if (childHidesShorts(uid)) where.push("COALESCE(v.is_short, 0) = 0");
     if (getUserSetting(uid, "hide_live_from_feed") === "1" || childHidesLive(uid)) {
       where.push("v.live_status NOT IN ('live', 'upcoming')");
     }

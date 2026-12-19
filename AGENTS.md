@@ -20,6 +20,7 @@
 
 ## Persistence and backup compatibility
 
+- This is a fork of Pelski/ytzero that takes in upstream's versions. Read `docs/fork.md` before adding a feature, a migration or a text, and before merging upstream: it says where the fork's own code goes so the next merge stays small.
 - Read `docs/backup-restore-architecture.md` before adding or changing persistent settings, database state, plugin state, profile-owned data, or files under `data/`.
 - Every persistent field must be explicitly classified as portable configuration, portable personal state, rebuildable cache, transient state, secret, or machine-bound data. Update the document and the owning backup adapter/section when that classification or serialized shape changes.
 - Portable backup is domain-based and versioned; never expose a new table or setting through a generic database/settings dump. New portable entities need stable identifiers, dependencies, merge/replace semantics, idempotent restore behavior, and old-backup compatibility.
@@ -35,3 +36,10 @@
 ## Verification commands
 
 - Never run `bun run check:precommit`, `bun run check:validate`, or an equivalent command that executes the entire precommit validation chain. These commands are reserved for the repository owner. Run only the specific tests, typechecks, builds, or validation scripts needed for the current change.
+
+## Releases
+
+- A release is created ONLY as a draft (`gh release create <YYYY.MM.N> --draft --target main --title "<YYYY.MM.N> - <Title>" --notes-file …`). Never publish it yourself: no `gh release edit --draft=false`, no `gh release create` without `--draft`.
+- Releases are immutable once published: a published release cannot be turned back into a draft or edited, and its tag cannot be reused.
+- After creating the draft, push the tag (`git tag <YYYY.MM.N> <sha>` and `git push github <YYYY.MM.N>`). The `Publish Container Image` workflow uploads the native archive and publishes the draft itself; it fails if the release is already published.
+- Show the user the release text for approval before creating the draft, and use exactly the approved text.

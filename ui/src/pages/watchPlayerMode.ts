@@ -17,6 +17,7 @@ export function resolvePlayerKind(input: {
   isLive: boolean;
   isUpcoming?: boolean;
   downloadStatus: string | null;
+  isLocal?: boolean;
   localMediaSource?: "download" | "tubearchivist" | null;
   playerSource: "auto" | "youtube";
   playbackPolicyReady: boolean;
@@ -33,6 +34,8 @@ export function resolvePlayerKind(input: {
   // The row this page is about is not here yet, and is being fetched.
   playerPending?: boolean;
 }): PlayerKind {
+  // Local-channel media must never route through a YouTube or yt-dlp source.
+  if (input.hasVideo && input.isLocal) return "local";
   // Every branch below falls through to the embed when there is no row, and
   // the embed is the wrong answer twice over: it mounts an empty black frame
   // while an import runs, and it plays a second of video at a listener whose
@@ -73,4 +76,38 @@ export function resolvePlayerKind(input: {
   if (input.hasVideo && input.watchMode === "download" && input.sourceChoice !== "youtube") return "waiting";
   if (input.hasVideo && input.watchMode === "ask" && input.sourceChoice === "undecided") return "choice";
   return "youtube";
+}
+
+/**
+ * Whether the page already knows the YouTube embed will refuse this video.
+ *
+ * `embeddable` is what the watch page said at import: 0 when the uploader
+ * forbade playback outside youtube.com, 1 when it allows it, and null when
+ * nobody has asked yet. Only 0 is a refusal; an unknown answer must not send
+ * every video not yet imported to the direct stream.
+ */
+export function embedKnownToRefuse(iframeFallback: boolean, embeddable: number | null | undefined): boolean {
+  return iframeFallback || embeddable === 0;
+}
+
+/**
+ * Whether the page has a YouTube embed mounted, and so one to drive.
+ *
+ * The embed is not React's: the IFrame API replaces the element it is given
+ * with an iframe of its own. When the page gives up on the video and swaps that
+ * element for a notice, React removes a node that is no longer there and the
+ * iframe would play on behind it. This is the one question both the render and
+ * the effect owning the embed ask, so a page that has given up
+ * (`videoUnavailable`) or shows a notice in its place answers no.
+ */
+export function youtubeEmbedMounted(state: {
+  shellReady: boolean;
+  audioActive: boolean;
+  restrictedPlayer: boolean;
+  videoUnavailable: boolean;
+  playerKind: PlayerKind;
+  playerTargetId: string | null | undefined;
+}): boolean {
+  return state.shellReady && !state.audioActive && !state.restrictedPlayer && !state.videoUnavailable
+    && (state.playerKind === "youtube" || !state.playerTargetId);
 }

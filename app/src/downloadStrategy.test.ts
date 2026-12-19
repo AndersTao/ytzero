@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { downloadCookieAttempts, downloadFormat, recordDownloadAttempt, renderDownloadOutputTemplate, resetDownloadAttemptPreferences } from "./downloadStrategy";
+import { dubbedAudioLanguage } from "../../shared/audioTrackPreference";
 import { afterEach } from "bun:test";
 
 afterEach(() => resetDownloadAttemptPreferences());
@@ -20,6 +21,24 @@ describe("download strategy", () => {
       "bestvideo[vcodec^=avc1][height<=1080]+bestaudio[acodec^=mp4a]/best[ext=mp4][vcodec^=avc1][acodec^=mp4a][height<=1080]",
     );
     expect(downloadFormat("720", true)).toContain("[height<=720]");
+  });
+  test("prefers a regional dub without losing the original and progressive fallbacks", () => {
+    expect(downloadFormat("720", false, "fr")).toBe(
+      "bestvideo[height<=720]+bestaudio[language^=fr]/bestvideo[height<=720]+bestaudio/bestvideo*[height<=720]/best[height<=720]",
+    );
+    expect(downloadFormat("best", true, "pt")).toBe(
+      "bestvideo[vcodec^=avc1][height<=1080]+bestaudio[acodec^=mp4a][language^=pt]/bestvideo[vcodec^=avc1][height<=1080]+bestaudio[acodec^=mp4a]/best[ext=mp4][vcodec^=avc1][acodec^=mp4a][height<=1080]",
+    );
+  });
+
+  test("keeps the original audio when the profile prefers it over a dub", () => {
+    expect(dubbedAudioLanguage("original", "es")).toBeNull();
+    expect(dubbedAudioLanguage("dubbed", "pt-BR")).toBe("pt");
+    // Unknown or missing values keep the dub-in-my-language behaviour.
+    expect(dubbedAudioLanguage(null, "fr")).toBe("fr");
+    expect(downloadFormat("720", false, dubbedAudioLanguage("original", "es"))).toBe(
+      "bestvideo[height<=720]+bestaudio/bestvideo*[height<=720]/best[height<=720]",
+    );
   });
 
   test("tries public extraction before configured cookies", () => {

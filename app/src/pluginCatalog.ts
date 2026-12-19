@@ -253,7 +253,6 @@ export const DISCOVERY_SETTINGS: PluginSettingSource[] = [
   { key: "high_pick_count", label: { en: "Top matches after variety", pl: "Najlepsze po miksie", de: "Beste Treffer nach dem Mix" }, description: { en: "How many strongest matches should follow the first mixed items.", pl: "Ile najmocniejszych dopasowań ma iść po pierwszych wymieszanych pozycjach.", de: "Wie viele stärkste Treffer nach den gemischten Einträgen folgen." }, min: 0, max: 20, step: 1, defaultValue: 6 },
 ];
 
-
 export const RELATED_SETTINGS: PluginSettingSource[] = [
   {
     key: "related_source",
@@ -310,6 +309,14 @@ export const PLUGINS: PluginManifest[] = [
     route: "/recommendations",
     icon: "Sparkles",
     permissions: ["read:library", "read:history"],
+  },
+  {
+    id: "live-chat",
+    name: "Live chat",
+    version: "1.0.0",
+    description: "Reads a live stream's public chat through YT Zero and shows it beside the player.",
+    icon: "MessagesSquare",
+    permissions: ["send:live-chat-requests"],
   },
   {
     id: "social",
@@ -385,6 +392,21 @@ export const PLUGIN_TEXT: Record<string, { name: LocalizedText; description: Loc
         en: "sends what you type to YouTube to fetch completions",
         pl: "wysyła wpisywany tekst do YouTube, aby pobrać podpowiedzi",
         de: "sendet deine Eingabe an YouTube, um Vervollständigungen zu holen",
+      },
+    },
+  },
+  "live-chat": {
+    name: { en: "Live chat", pl: "Czat na żywo", de: "Live-Chat" },
+    description: {
+      en: "Reads a live stream's public chat through YT Zero and shows it beside the player.",
+      pl: "Odczytuje publiczny czat transmisji na żywo przez YT Zero i pokazuje go obok odtwarzacza.",
+      de: "Liest den öffentlichen Chat eines Livestreams über YT Zero und zeigt ihn neben dem Player an.",
+    },
+    permissions: {
+      "send:live-chat-requests": {
+        en: "asks YouTube for the chat of streams you watch; messages are never stored",
+        pl: "pobiera z YouTube czat oglądanych transmisji; wiadomości nie są nigdzie zapisywane",
+        de: "fragt bei YouTube den Chat der angesehenen Streams ab; Nachrichten werden nie gespeichert",
       },
     },
   },

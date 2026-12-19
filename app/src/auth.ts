@@ -29,6 +29,7 @@ import {
   environmentAuthPasswordConfigured,
   verifyEnvironmentAuthPassword,
 } from "./authEnvironment";
+import { requestFromTrustedProxy } from "./clientAddress";
 import { externalRoleMappingConfig, matchedExternalRoleUuid, normalizeExternalGroups } from "./externalRoleMappings";
 
 export type AuthMethod = "none" | "shared" | "per_profile" | "oidc" | "proxy_header";
@@ -65,11 +66,22 @@ async function verifySharedPassword(password: string): Promise<boolean> {
     : verifyPassword(password, getSetting("auth_shared_password_hash") || "");
 }
 
+// Verifying against a throwaway hash keeps a sign-in attempt for an unknown
+// username as slow as one for a real account, so response time does not reveal
+// which usernames exist.
+let decoyPasswordHash: Promise<string> | undefined;
+async function verifyDecoyPassword(password: string): Promise<false> {
+  decoyPasswordHash ??= hashPassword(crypto.randomUUID());
+  await verifyPassword(password, await decoyPasswordHash);
+  return false;
+}
+
 export const sharedAuth = {
   environmentControlled: () => Boolean(environmentAuthMethod()),
   hashPassword,
   passwordConfigured: sharedPasswordConfigured,
   username: sharedAuthUsername,
+  verifyDecoy: verifyDecoyPassword,
   verifyHash: verifyPassword,
   verifyPassword: verifySharedPassword,
 };
@@ -88,7 +100,11 @@ export function requestOrigin(c: any): string {
 // on fetch/XHR). In dev the UI runs on a different port than the API and proxies
 // /api through, so WebAuthn must validate against the browser origin — not the
 // API's own host. Falls back to the derived origin for non-CORS requests.
+// With an explicit WEBAUTHN_RP_ID (usually a parent domain shared with other
+// sites) the client's Origin is not enough: a sibling site under that domain
+// could relay a ceremony, so only the app's own origin is accepted.
 export function webauthnOrigin(c: any): string {
+  if (process.env.WEBAUTHN_RP_ID) return requestOrigin(c);
   return c.req.header("origin") || requestOrigin(c);
 }
 
@@ -169,6 +185,20 @@ export async function cleanupSessions() {
   await database.prepare("DELETE FROM auth_sessions WHERE expires_at <= datetime('now')").run();
 }
 
+// A changed login method or credential must not leave earlier sign-ins usable.
+// Pending login and device-pairing flows were started under the old rules too.
+export async function revokeAllSessions(keepToken?: string): Promise<void> {
+  if (keepToken) await database.prepare("DELETE FROM auth_sessions WHERE token != ?").run(keepToken);
+  else await database.prepare("DELETE FROM auth_sessions").run();
+  await database.prepare("DELETE FROM auth_flows").run();
+}
+
+/** Sign one profile out everywhere (browser and paired devices), optionally sparing the caller's own session. */
+export async function revokeProfileSessions(userId: number, keepToken?: string): Promise<void> {
+  if (keepToken) await database.prepare("DELETE FROM auth_sessions WHERE user_id = ? AND token != ?").run(userId, keepToken);
+  else await database.prepare("DELETE FROM auth_sessions WHERE user_id = ?").run(userId);
+}
+
 export function authSessionCookie(token: string, maxAgeSeconds = Math.floor(SESSION_TTL_MS / 1000)) {
   return `${AUTH_SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; Max-Age=${maxAgeSeconds}; SameSite=Lax; HttpOnly`;
 }
@@ -178,28 +208,35 @@ export function clearAuthSessionCookie() {
 
 // ---------- short-lived challenge / state store (WebAuthn + OIDC) ----------
 
+// Each flow is bound to the ceremony that issued it through a value prefix (the
+// same convention as `tv-device:` pairing flows). A challenge issued for one
+// purpose can never be redeemed by another endpoint: a public login challenge
+// must not be usable to register a credential.
+type FlowKind = "webauthn-register" | "webauthn-login" | "oidc";
 type Flow = { value: string; userId: number | null; nonce?: string };
 const FLOW_TTL_MS = 5 * 60 * 1000;
 const databaseTimestamp = (milliseconds: number) => new Date(milliseconds).toISOString().replace("T", " ").slice(0, 19);
 
-async function putFlow(value: string, userId: number | null, nonce?: string): Promise<string> {
+async function putFlow(kind: FlowKind, value: string, userId: number | null, nonce?: string): Promise<string> {
   const id = crypto.randomUUID();
   const expiresAt = databaseTimestamp(Date.now() + FLOW_TTL_MS);
   await database.prepare("INSERT INTO auth_flows (id, value, user_id, nonce, expires_at) VALUES (?, ?, ?, ?, ?)")
-    .run(id, value, userId, nonce ?? null, expiresAt);
+    .run(id, `${kind}:${value}`, userId, nonce ?? null, expiresAt);
   // Opportunistic bounded-state cleanup; correctness never depends on it.
   void database.prepare("DELETE FROM auth_flows WHERE expires_at <= datetime('now')").run().catch(() => {});
   return id;
 }
-async function takeFlow(id: string | undefined): Promise<Flow | null> {
+async function takeFlow(kind: FlowKind, id: string | undefined): Promise<Flow | null> {
   if (!id) return null;
   // DELETE ... RETURNING makes a challenge single-use even when two callbacks
   // reach different replicas concurrently. Compare expiry in the database so
   // UTC text timestamps are never interpreted in the process-local timezone.
-  const flow = await database.prepare("DELETE FROM auth_flows WHERE id = ? AND expires_at > datetime('now') RETURNING value, user_id, nonce")
-    .get<{ value: string; user_id: number | null; nonce: string | null }>(id);
+  // Flow kinds contain no LIKE wildcards; a flow of another kind is left untouched.
+  const prefix = `${kind}:`;
+  const flow = await database.prepare("DELETE FROM auth_flows WHERE id = ? AND value LIKE ? AND expires_at > datetime('now') RETURNING value, user_id, nonce")
+    .get<{ value: string; user_id: number | null; nonce: string | null }>(id, `${prefix}%`);
   if (!flow) return null;
-  return { value: flow.value, userId: flow.user_id, ...(flow.nonce ? { nonce: flow.nonce } : {}) };
+  return { value: flow.value.slice(prefix.length), userId: flow.user_id, ...(flow.nonce ? { nonce: flow.nonce } : {}) };
 }
 
 // ---------- WebAuthn / passkeys ----------
@@ -248,18 +285,23 @@ export async function passkeyRegisterOptions(c: any, userId: number | null, user
     excludeCredentials: existing.map((cr) => ({ id: cr.credential_id })),
     authenticatorSelection: { residentKey: "preferred", userVerification: "preferred" },
   });
-  const flowId = await putFlow(options.challenge, userId);
+  const flowId = await putFlow("webauthn-register", options.challenge, userId);
   return { options, flowId };
 }
 
+// `mayRegisterFor` re-authorizes the redeeming request against the flow's target
+// (NULL = shared): the request that finishes registration must belong to the
+// principal that was allowed to start it. Returns null when it does not.
 export async function passkeyRegisterVerify(
   c: any,
   flowId: string | undefined,
   response: RegistrationResponseJSON,
-  label?: string
-) {
-  const flow = await takeFlow(flowId);
+  label: string | undefined,
+  mayRegisterFor: (userId: number | null) => boolean
+): Promise<{ user_id: number | null } | null> {
+  const flow = await takeFlow("webauthn-register", flowId);
   if (!flow) throw new Error("challenge expired");
+  if (!mayRegisterFor(flow.userId)) return null;
   const verification = await verifyRegistrationResponse({
     response,
     expectedChallenge: flow.value,
@@ -293,7 +335,7 @@ export async function passkeyLoginOptions(c: any, userId: number | null) {
       transports: cr.transports ? JSON.parse(cr.transports) : undefined,
     })),
   });
-  const flowId = await putFlow(options.challenge, userId);
+  const flowId = await putFlow("webauthn-login", options.challenge, userId);
   return { options, flowId };
 }
 
@@ -310,12 +352,19 @@ export async function passkeyLoginVerify(
   flowId: string | undefined,
   response: AuthenticationResponseJSON
 ): Promise<{ user_id: number | null }> {
-  const flow = await takeFlow(flowId);
+  const method = authMethod();
+  if (method !== "shared" && method !== "per_profile") throw new Error("passkey login not enabled");
+  const flow = await takeFlow("webauthn-login", flowId);
   if (!flow) throw new Error("challenge expired");
+  // Accept only credentials passkeyLoginOptions offers for the active method:
+  // shared credentials (user_id NULL) under shared login, profile credentials
+  // otherwise, and only the flow's profile when it targeted one.
   const cred = await database
-    .prepare("SELECT * FROM webauthn_credentials WHERE credential_id = ?")
+    .prepare(method === "shared"
+      ? "SELECT * FROM webauthn_credentials WHERE credential_id = ? AND user_id IS NULL"
+      : "SELECT * FROM webauthn_credentials WHERE credential_id = ? AND user_id IS NOT NULL")
     .get<CredRow>(response.id);
-  if (!cred) throw new Error("unknown credential");
+  if (!cred || (flow.userId !== null && cred.user_id !== flow.userId)) throw new Error("unknown credential");
   const verification = await verifyAuthenticationResponse({
     response,
     expectedChallenge: flow.value,
@@ -381,6 +430,8 @@ export async function testOidc(): Promise<{ ok: boolean; authorization_endpoint?
 }
 
 export async function oidcAuthUrl(c: any): Promise<{ url: string; flowId: string }> {
+  // A saved but inactive OIDC configuration must not be a second way in.
+  if (authMethod() !== "oidc") throw new Error("OIDC login is not active");
   const config = await getOidcConfig();
   const scope = getSetting("auth_oidc_scopes") || "openid profile email";
   const codeVerifier = oidc.randomPKCECodeVerifier();
@@ -396,7 +447,7 @@ export async function oidcAuthUrl(c: any): Promise<{ url: string; flowId: string
     nonce,
   });
   // Store the verifier keyed by a flow id we put in a cookie; correlate on callback.
-  const flowId = await putFlow(JSON.stringify({ codeVerifier, state }), null, nonce);
+  const flowId = await putFlow("oidc", JSON.stringify({ codeVerifier, state }), null, nonce);
   return { url: url.href, flowId };
 }
 
@@ -423,7 +474,8 @@ export async function oidcCallback(
   flowId: string | undefined,
   currentUrl: string
 ): Promise<{ user_id: number | null; mode: "mapped" | "gateway"; is_admin: boolean; permission_group_uuid: string | null }> {
-  const flow = await takeFlow(flowId);
+  if (authMethod() !== "oidc") throw new Error("OIDC login is not active");
+  const flow = await takeFlow("oidc", flowId);
   if (!flow) throw new Error("login flow expired");
   const { codeVerifier, state } = JSON.parse(flow.value) as { codeVerifier: string; state: string };
   const config = await getOidcConfig();
@@ -440,48 +492,92 @@ export async function oidcCallback(
 
   if (mode === "gateway") return { user_id: null, mode, is_admin, permission_group_uuid: null };
 
-  // mapped: resolve the configured claim to a profile.
+  const user_id = await resolveMappedOidcProfile(claims as Record<string, unknown>);
+  const permission_group_uuid = matchedExternalRoleUuid(externalRoleMappingConfig("auth_oidc_role_mappings"), groups);
+  return { user_id, mode, is_admin, permission_group_uuid };
+}
+
+// Mapped mode. The first identity (issuer + subject) that signs in to a profile
+// is bound to it and keeps it even if its claims change later. The configured
+// claim only selects a profile that no identity has used yet, so a claim a user
+// can edit on their own IdP account (email, usernames) can never move a bound
+// profile to another account. An email claim must be verified by the provider.
+export async function resolveMappedOidcProfile(claims: Record<string, unknown>): Promise<number> {
+  const issuer = typeof claims.iss === "string" ? claims.iss : "";
+  const subject = typeof claims.sub === "string" ? claims.sub : "";
+  if (!issuer || !subject) throw new Error("identity claim missing");
+  const bound = await database.prepare("SELECT id FROM users WHERE oidc_issuer = ? AND oidc_sub = ?")
+    .get<{ id: number }>(issuer, subject);
+  if (bound) return bound.id;
+
   const claimName = getSetting("auth_oidc_claim") || "preferred_username";
-  const claimValue = String((claims as any)[claimName] ?? (claims as any).sub ?? "");
+  const emailClaim = claimName.toLowerCase() === "email";
+  const claimed = claims[claimName];
+  if (emailClaim && claimed != null && claims.email_verified !== true && claims.email_verified !== "true") {
+    throw new Error("identity email is not verified");
+  }
+  const claimValue = String(claimed ?? subject).trim();
   if (!claimValue) throw new Error("identity claim missing");
 
-  let row = await database.prepare("SELECT id FROM users WHERE oidc_subject = ?").get<{ id: number }>(claimValue);
-  if (!row) {
-    if (getSetting("auth_oidc_autocreate") === "1") {
-      const nextOrder = (await database.prepare("SELECT COALESCE(MAX(sort_order), -1) + 1 AS n FROM users").get<{ n: number }>())!.n;
-      const name = String((claims as any).name ?? (claims as any).preferred_username ?? claimValue);
-      const created = await database
-        .prepare("INSERT INTO users (name, avatar_color, oidc_subject, sort_order, portable_uuid) VALUES (?, ?, ?, ?, ?) RETURNING id")
-        .get<{ id: number }>(name, "#7c5cff", claimValue, nextOrder, crypto.randomUUID());
-      if (!created) throw new Error("profile creation did not return an id");
-      await assignDefaultPermissionGroup(created.id);
-      row = created;
-    } else {
-      throw new Error("no profile mapped to this identity");
-    }
+  // Same comparison the profile API uses when it stores mapped identities.
+  const comparison = emailClaim ? "lower(oidc_subject) = lower(?)" : "oidc_subject = ?";
+  const row = await database.prepare(`SELECT id, oidc_sub FROM users WHERE ${comparison}`)
+    .get<{ id: number; oidc_sub: string | null }>(claimValue);
+  if (row) {
+    const bind = row.oidc_sub === null
+      ? await database.prepare("UPDATE users SET oidc_issuer = ?, oidc_sub = ? WHERE id = ? AND oidc_sub IS NULL RETURNING id")
+        .get<{ id: number }>(issuer, subject, row.id)
+      : null;
+    if (!bind) throw new Error("profile is bound to another identity");
+    return row.id;
   }
-  const permission_group_uuid = matchedExternalRoleUuid(externalRoleMappingConfig("auth_oidc_role_mappings"), groups);
-  return { user_id: row.id, mode, is_admin, permission_group_uuid };
+  if (getSetting("auth_oidc_autocreate") !== "1") throw new Error("no profile mapped to this identity");
+  const nextOrder = (await database.prepare("SELECT COALESCE(MAX(sort_order), -1) + 1 AS n FROM users").get<{ n: number }>())!.n;
+  const name = String(claims.name ?? claims.preferred_username ?? claimValue);
+  const created = await database
+    .prepare("INSERT INTO users (name, avatar_color, oidc_subject, oidc_issuer, oidc_sub, sort_order, portable_uuid) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id")
+    .get<{ id: number }>(name, "#7c5cff", claimValue, issuer, subject, nextOrder, crypto.randomUUID());
+  if (!created) throw new Error("profile creation did not return an id");
+  await assignDefaultPermissionGroup(created.id);
+  return created.id;
+}
+
+// Changing a profile's mapped value hands it to whichever identity presents the
+// new value first, so the previous binding is released. An unchanged value keeps it.
+export async function mapOidcProfileIdentity(id: number, identity: string | null): Promise<void> {
+  const current = await database.prepare("SELECT oidc_subject FROM users WHERE id = ?").get<{ oidc_subject: string | null }>(id);
+  if (!current || current.oidc_subject === identity) return;
+  await database.prepare("UPDATE users SET oidc_subject = ?, oidc_issuer = NULL, oidc_sub = NULL WHERE id = ?").run(identity, id);
+}
+
+// Bindings are only meaningful for the issuer that created them.
+export async function releaseOidcIdentityBindings(): Promise<void> {
+  await database.prepare("UPDATE users SET oidc_issuer = NULL, oidc_sub = NULL WHERE oidc_sub IS NOT NULL").run();
 }
 
 // ---------- proxy header ----------
 
+// These headers are only meaningful when a trusted reverse proxy set them: a
+// client that reaches the app directly could send any value. The trusted peers
+// are the same list used for forwarded client addresses (YTZERO_TRUSTED_PROXIES).
+function proxySuppliedHeader(c: any, setting: string, fallback: string): string | null {
+  if (!requestFromTrustedProxy(c)) return null;
+  return c.req.header((getSetting(setting) || fallback).toLowerCase()) ?? null;
+}
+
 export async function resolveProxyUser(c: any): Promise<number | null> {
-  const headerName = (getSetting("auth_proxy_header") || "Remote-User").toLowerCase();
-  const value = c.req.header(headerName);
+  const value = proxyHeaderValue(c);
   if (!value) return null;
   const row = await database.prepare("SELECT id FROM users WHERE proxy_match = ?").get<{ id: number }>(value);
   return row?.id ?? null;
 }
 
 export function proxyHeaderValue(c: any): string | null {
-  const headerName = (getSetting("auth_proxy_header") || "Remote-User").toLowerCase();
-  return c.req.header(headerName) ?? null;
+  return proxySuppliedHeader(c, "auth_proxy_header", "Remote-User");
 }
 
 export function proxyGroupsHeaderValue(c: any): string | null {
-  const headerName = (getSetting("auth_proxy_groups_header") || "Remote-Groups").toLowerCase();
-  return c.req.header(headerName) ?? null;
+  return proxySuppliedHeader(c, "auth_proxy_groups_header", "Remote-Groups");
 }
 
 export function resolveProxyPermissionGroupUuid(c: any): string | null {

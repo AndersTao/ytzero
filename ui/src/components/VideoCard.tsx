@@ -152,6 +152,7 @@ export function VideoCard({
   allowMarkWatched = true,
   keepAfter,
   entering = false,
+  appearOrder,
   showFoundTime = false,
   processing = video.published_at == null || video.published_at === "",
   inLibrary = true,
@@ -185,6 +186,8 @@ export function VideoCard({
   keepAfter?: readonly CardFeedback[];
   /** Briefly animate a card that has just moved into this grid. */
   entering?: boolean;
+  /** Position within a batch appended by infinite scroll: the card fades in, staggered by this order. */
+  appearOrder?: number;
   /** Main-feed arrival view: show both YouTube publication and first-seen times. */
   showFoundTime?: boolean;
   /** Metadata is still being enriched; blur the thumbnail and show progress. */
@@ -254,7 +257,7 @@ export function VideoCard({
   // Read as the card is built rather than on every render: the choice is made
   // on the watch page, and coming back from it builds these again.
   const [audioModeRemembered, setAudioModeRemembered] = useState(() => profileAudioModeEnabled(rememberedProfileId()));
-  const canDownloadLocally = video.live_status !== "live" && video.live_status !== "upcoming";
+  const canDownloadLocally = video.local_source !== 1 && video.live_status !== "live" && video.live_status !== "upcoming";
   const publishedTime = formatTimeAgo(video.published_at, language);
   const foundTime = formatTimeAgo(video.found_at ? `${video.found_at.replace(" ", "T")}Z` : null, language);
   const cardRef = useRef<HTMLDivElement>(null);
@@ -319,7 +322,7 @@ export function VideoCard({
     const mode = readVideoCardPreviewMode();
     const downloaded = downloadStatus === "done";
     if (mode === "off" || (mode === "downloaded" && !downloaded) || selectable || readOnly || withoutLibraryRow || actionPreview
-      || processing || video.is_private === 1 || video.live_status === "live" || video.live_status === "upcoming") return;
+      || processing || video.local_source === 1 || video.is_private === 1 || video.live_status === "live" || video.live_status === "upcoming") return;
     previewTimerRef.current = window.setTimeout(() => {
       previewTimerRef.current = null;
       claimVideoCardPreview(stopPreview);
@@ -403,7 +406,9 @@ export function VideoCard({
   const cancelLocalDownload = (e: MouseEvent) => {
     e.stopPropagation();
     setDownloadStatus(null);
-    api.removeDownload(video.video_id).catch(() => setDownloadStatus(video.download_status ?? null));
+    api.removeDownload(video.video_id)
+      .then(() => emit("queue-changed"))
+      .catch(() => setDownloadStatus(video.download_status ?? null));
   };
 
   const bind = useDrag(
@@ -756,7 +761,10 @@ export function VideoCard({
   if (removed) return null;
 
   return (
-    <div className={`swipe-wrap${fading ? " card-fading" : ""}${entering ? " video-card-entering" : ""}`}>
+    <div
+      className={`swipe-wrap${fading ? " card-fading" : ""}${entering ? " video-card-entering" : appearOrder !== undefined ? " video-card-appearing" : ""}`}
+      style={appearOrder !== undefined ? { "--video-card-appear-order": Math.min(appearOrder, 8) } as CSSProperties : undefined}
+    >
       {revealFeedback && (
         <div className={`swipe-reveal ${revealClass}`} style={{ width: revealWidth, opacity: fading ? undefined : contentOpacity }}>
           <span className="swipe-reveal-icon">
@@ -769,6 +777,7 @@ export function VideoCard({
       <div
         ref={cardRef}
         {...bind()}
+        data-remote-group
         className={`video-card${watched ? " video-card--watched" : ""}${searchResultLayout ? " video-card--search-result" : ""}${actionPreview ? ` video-card-action-preview${actionPreview.mode === "bar_always" ? " is-bar" : ""}` : ""}`}
         style={{
           transform: `translateX(${swipeX}px) ${cardTilt} ${cardFadeScale}`,
@@ -806,6 +815,7 @@ export function VideoCard({
           <Link
             to={videoHref}
             className="thumb-link"
+            data-remote-primary
             onClick={playFromLink}
             onDragStart={(e) => e.preventDefault()}
             aria-label={displayTitle}
@@ -951,7 +961,7 @@ export function VideoCard({
         {searchResultLayout ? (
           <div className="card-body">
             <Tooltip text={displayTitle} pos="top" delay={450} className="tooltip-wrap--block tooltip-wrap--title tooltip-wrap--card-title">
-              <Link to={videoHref} className="v-title" onClick={playFromLink}>{displayTitle}</Link>
+              <Link to={videoHref} className="v-title" data-remote-skip onClick={playFromLink}>{displayTitle}</Link>
             </Tooltip>
             {(video.views != null || publishedTime) && (
               <div className="v-search-meta">
@@ -980,7 +990,7 @@ export function VideoCard({
             ))}
             <div className="card-info">
               <Tooltip text={displayTitle} pos="top" delay={450} className="tooltip-wrap--block tooltip-wrap--title tooltip-wrap--card-title">
-                <Link to={videoHref} className="v-title" onClick={playFromLink}>
+                <Link to={videoHref} className="v-title" data-remote-skip onClick={playFromLink}>
                   {displayTitle}
                 </Link>
               </Tooltip>

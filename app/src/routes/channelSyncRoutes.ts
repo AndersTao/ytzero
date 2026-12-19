@@ -5,12 +5,14 @@ import { database } from "../database";
 import { syncChannel, syncChannelRecent } from "../refresher";
 import { log } from "../logger";
 import { ageMs } from "../routeCache";
+import { isLocalChannelId } from "../localChannels";
 
 type ApiEnvironment = { Variables: { userId: number; sessionAdmin?: boolean; profileAdmin?: boolean } };
 type Api = Hono<ApiEnvironment>;
 type ApiContext = Context<ApiEnvironment>;
 
 async function channelSyncIsDisabled(channelId: string): Promise<boolean> {
+  if (isLocalChannelId(channelId)) return true;
   const row = await database.prepare("SELECT manual_status FROM channels WHERE channel_id=?").get(channelId) as { manual_status: string } | null;
   return Boolean(row && row.manual_status !== "active");
 }
@@ -79,7 +81,7 @@ export function registerChannelSyncRoutes(api: Api, currentUserId: (context: Api
     if (channelIds.some((channelId) => !followedById.has(channelId) || followedById.get(channelId)!.external !== 0)) {
       return c.json({ error: "all channels must be followed by the active profile" }, 400);
     }
-    if (channelIds.some((channelId) => followedById.get(channelId)!.manual_status !== "active")) {
+    if (channelIds.some((channelId) => isLocalChannelId(channelId) || followedById.get(channelId)!.manual_status !== "active")) {
       return c.json({ error: "channel sync disabled" }, 409);
     }
 
@@ -101,7 +103,7 @@ export function registerChannelSyncRoutes(api: Api, currentUserId: (context: Api
 export function registerSingleChannelSyncRoute(api: Api, currentUserId: (context: ApiContext) => number): void {
   api.post("/channels/:id/sync", async (c) => {
     const channelId = c.req.param("id");
-    const request = readSingleChannelSyncRequest(await c.req.json().catch(() => null));
+    const request = readSingleChannelSyncRequest(await c.req.json<Record<string, any>>().catch(() => null));
     if (!request) return c.json({ error: "invalid sync mode" }, 400);
     // An automatic page-open sync reports what it decided instead of failing:
     // a disabled or recently synced channel is simply left alone.
@@ -114,7 +116,7 @@ export function registerSingleChannelSyncRoute(api: Api, currentUserId: (context
     try {
       const channel = await database.prepare("SELECT COALESCE(custom_title, title, channel_id) AS title FROM channels WHERE channel_id = ?").get(channelId) as { title: string } | null;
       const uid = currentUserId(c);
-      const job = startChannelSyncJob(uid, [{ channelId, title: channel?.title || channelId, mode: request.mode }], syncChannelByMode(uid));
+      const job = startChannelSyncJob(uid, [{ channelId, title: channel?.title || channelId, mode: request.mode }], syncChannelByMode(uid), { interactive: !request.automatic });
       log.info("channel.sync_job_started", { jobId: job.id, userId: uid, channels: 1, mode: request.mode, automatic: request.automatic });
       return c.json({ job }, 202);
     } catch (error) {

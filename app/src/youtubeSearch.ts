@@ -3,6 +3,8 @@ import { log } from "./logger";
 import { readYouTubeResponse } from "./youtubeRateLimit";
 import { sapisidFrom, sapisidHash } from "./youtubeInnerTube";
 import { languageHeaders } from "./youtubeLanguageCookie";
+import { youtubeFetch } from "./youtubeFetch";
+import { parseAbbreviatedCount as parseLocaleCount } from "./youtubeLocaleText";
 import type { ChannelSearchResult, PublishedAgo, SearchResult } from "./youtube";
 import { readCount } from "./countText";
 import { parseCompactCount, type PanelLanguage } from "./relatedVideoText";
@@ -31,7 +33,8 @@ interface YoutubeSearchDependencies {
  * it is what the rest of the file and its tests call.
  */
 export function parseAbbreviatedCount(text: string): number | null {
-  return readCount(text);
+  // The grammars above first; the locale table fills in what they do not read.
+  return readCount(text) ?? parseLocaleCount(text);
 }
 
 /**
@@ -205,7 +208,7 @@ function collectSearchChannels(data: any): ChannelSearchResult[] {
 
 async function fetchSearchData(query: string, filter = "", language: PanelLanguage = "en"): Promise<any | null> {
   const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}${filter}`;
-  const res = await fetch(url, { headers: fetchHeaders(language) });
+  const res = await youtubeFetch(url, { headers: fetchHeaders(language) });
   if (!res.ok) throw new Error(`YouTube search failed (${res.status})`);
   return extractInitialData(await res.text());
 }
@@ -335,7 +338,7 @@ async function beginWalk(
   language: PanelLanguage,
 ): Promise<SearchWalk> {
   const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
-  const response = await fetch(url, {
+  const response = await youtubeFetch(url, {
     headers: searchHeaders(cookieHeader, language),
   });
   // Named rather than guessed at: a challenge page parses as no data at all,
@@ -388,7 +391,7 @@ function endWalk(walk: SearchWalk, reason: string, detail: Record<string, unknow
 async function stepWalk(walk: SearchWalk): Promise<boolean> {
   if (!walk.token || !walk.config) return false;
   try {
-    const response = await fetch(`${SEARCH_CONTINUATION_ENDPOINT}?prettyPrint=false&key=${encodeURIComponent(walk.config.apiKey)}`, {
+    const response = await youtubeFetch(`${SEARCH_CONTINUATION_ENDPOINT}?prettyPrint=false&key=${encodeURIComponent(walk.config.apiKey)}`, {
       method: "POST",
       headers: { ...searchHeaders(walk.cookieHeader, walk.language), "Content-Type": "application/json", Origin: "https://www.youtube.com" },
       body: JSON.stringify({
@@ -518,7 +521,7 @@ async function fetchSearchSuggestions(query: string, language = "en", limit = SU
   const url = "https://suggestqueries.google.com/complete/search"
     + `?client=firefox&ds=yt&hl=${encodeURIComponent(language)}&q=${encodeURIComponent(query)}`;
   // Suggestions are a nicety typed against: never let one hang the search box.
-  const res = await fetch(url, { headers: fetchHeaders(), signal: AbortSignal.timeout(SUGGEST_TIMEOUT_MS) });
+  const res = await youtubeFetch(url, { headers: fetchHeaders(), signal: AbortSignal.timeout(SUGGEST_TIMEOUT_MS) });
   if (!res.ok) throw new Error(`YouTube suggestions failed (${res.status})`);
   const payload = JSON.parse(await res.text());
   const data = (Array.isArray(payload?.[1]) ? payload[1] : [])

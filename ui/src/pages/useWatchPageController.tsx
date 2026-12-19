@@ -1,21 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { shouldDriveYouTubePlayer } from "./watchPlayerDrive";
 import confetti from "canvas-confetti";
 import { emit, emitToast, subscribe } from "../events";
 import { scheduleSettingWrite } from "../settingsWriteQueue";
 import { flushProgressWrite, queueProgressWrite } from "../progressWriteQueue";
 import { isIncognitoMode } from "../incognitoMode";
+import { enterPlayerFullscreen, exitPlayerFullscreen } from "../playerFullscreen";
+import { consumeSleepEnd, sleepTimer } from "../playerSleepTimer";
+import { physicalOrientation, type PhysicalOrientation } from "../physicalOrientation";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, type AppSettings, type Bucket, type ChildOwnDownloadRequest, type PlaylistVideo, type SponsorSegment, type UserPlaylist, type Video, type VideoChapter, type VideoChannelPlaylist, type VideoCreator, type VideoInfo } from "../api";
 import { useI18n } from "../i18n";
 import { useDocumentTitle } from "../useDocumentTitle";
 import { parseVideoDurationSeconds } from "../components/VideoCard";
 import { img } from "../img";
-import { resolvePlayerKind, shouldLatchCompletedDownload, type WatchSourceMode } from "./watchPlayerMode";
+import { embedKnownToRefuse, resolvePlayerKind, shouldLatchCompletedDownload, youtubeEmbedMounted, type WatchSourceMode } from "./watchPlayerMode";
 import { normalizeSponsorSegments } from "../sponsorblock";
 import { markYouTubeUrl } from "../youtubeUrl";
 import { DEFAULT_SCREENSHOT_FILENAME_TEMPLATE, parsePlayerScreenshotFormat } from "../playerScreenshot";
 import { dispatchEnhanceEvent, ENHANCE_BRIDGE_EVENTS, ENHANCE_BRIDGE_VERSION, parseEnhanceEventDetail, parseEnhancePlayerEvent, resolveEnhanceContentType, sendPlayerCommand, type EnhancePlayerState } from "../enhanceBridge";
+import { detectSponsorBlockJump, type PlaybackSample } from "../sponsorBlockSkipDetection";
 import { subscribeServerEvent } from "../serverEvents";
 import { isPlaybackQueueContext, type PlaybackQueueContext } from "../playbackQueue";
 import { withSuggestions } from "../relatedPanel";
@@ -24,8 +27,9 @@ import { effectivePlaybackQueue } from "../sessionPlayQueuePlayback";
 import { isContinuousPlaylistQueue, playbackEndAction } from "../playlistPlayback";
 import type { NeighbouringTrack as Track } from "../components/AudioModePlayer";
 import { restoreSidebarVisibility } from "../app-shell/sidebarVisibility";
-import { canAutoArchiveVideo, isMissingVideoError, loadYouTubeApi, resolveShareTimestamp, resolveWatchPlayerTarget, resolveWatchRoutePreview } from "./watchRuntime";
-import { captionPlayerVars, createCaptionsOffGuard, resolveWatchCaptions } from "./watchCaptions";
+import { canAutoArchiveVideo, isMissingVideoError, resolveShareTimestamp, resolveWatchPlayerTarget, resolveWatchRoutePreview } from "./watchRuntime";
+import { resolveWatchCaptions } from "./watchCaptions";
+import { useWatchYouTubePlayer } from "./useWatchYouTubePlayer";
 import { useWatchTogetherPlayback } from "./useWatchTogetherPlayback";
 import { useYouTubeKeyboardShortcuts, type WatchShortcutKind } from "./useYouTubeKeyboardShortcuts";
 import { useUpNextQueue } from "./useUpNextQueue";
@@ -37,9 +41,11 @@ import { useWatchPlaybackPosition } from "./useWatchPlaybackPosition";
 import { useYouTubeMediaSession } from "./useYouTubeMediaSession";
 import { resolveShortcutBindings, SHORTCUT_CLOSE_EVENT, shortcutActionMatches } from "../keyboardShortcuts";
 import { resolvePlayerLanguage } from "../../../shared/playerLanguage";
+import { remoteNavigationOn } from "../remoteNavigationMode";
 import { normalizeWatchCommentsMode } from "../../../shared/watchComments";
 
 const CINEMA_MODE_KEY = "watchCinemaMode";
+const UPCOMING_STATUS_REFRESH_MS = 60_000;
 export function useWatchPageController(audioModeRequested: boolean = false) {
   const { t, language } = useI18n();
   const { id, playlistId } = useParams<{ id: string; playlistId?: string }>();
@@ -119,6 +125,8 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
   const [watchTogetherEnabled, setWatchTogetherEnabled] = useState(false);
   const [socialConfigReady, setSocialConfigReady] = useState(false);
   const [settings, setSettings] = useState<AppSettings | null>(null);
+  const shouldAutoplayOnLoad = !watchTogetherRoomId && (settings?.watch_autoplay_on_load === "1"
+    || (location.state as { watchAutoplayTransition?: unknown } | null)?.watchAutoplayTransition === true);
   // Withheld until settings load: for a profile that turned suggestions off,
   // rendering them first and pulling them away is worse than a brief gap.
   const showRelated = settings ? settings.watch_show_related !== "0" : false;
@@ -128,10 +136,10 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
   const [prefetchNextPlaylistVideo, setPrefetchNextPlaylistVideo] = useState(false);
 
   useEffect(() => {
-    const loadSocial = async () => {
+    const loadSocial = async (fresh = false) => {
       setSocialConfigReady(false);
       try {
-        const { plugins } = await api.plugins();
+        const { plugins } = await api.plugins({ fresh });
         const enabled = Boolean(plugins.find((plugin) => plugin.id === "social")?.enabled);
         setSocialEnabled(enabled);
         if (!enabled) {
@@ -148,7 +156,7 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
       }
     };
     void loadSocial();
-    return subscribe("plugins-changed", loadSocial);
+    return subscribe("plugins-changed", () => { void loadSocial(true); });
   }, []);
   const [playbackPolicy, setPlaybackPolicy] = useState<{
     ready: boolean;
@@ -227,6 +235,7 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
   // The embed said it cannot play (removed/private, or embedding disabled).
   // With streaming on, that is the cue to drop to the direct stream instead.
   const [iframeFallback, setIframeFallback] = useState(false);
+  const downloadRequestInFlightRef = useRef<string | null>(null);
   // Path to the next playlist video, read by the player's onStateChange when a
   // video ends. A ref keeps the player effect free of playlist dependencies.
   const nextInPlaylistRef = useRef<string | null>(null);
@@ -276,6 +285,16 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
   const sbPausedRef = useRef(false);
   const disabledSegsRef = useRef<Set<string>>(new Set());
   const recordedSbSegsRef = useRef<Set<string>>(new Set());
+  const lastEnhanceSampleRef = useRef<PlaybackSample | null>(null);
+  // One record per segment and page visit, whichever player performed the skip.
+  const recordSponsorBlockSkip = useCallback((videoId: string, segment: SponsorSegment, skippedSeconds: number) => {
+    if (isIncognitoMode() || skippedSeconds <= 0 || recordedSbSegsRef.current.has(segment.UUID)) return;
+    recordedSbSegsRef.current.add(segment.UUID);
+    api.recordSponsorBlockSkip(videoId, segment, skippedSeconds).catch((error) => {
+      console.warn("SponsorBlock skip could not be recorded", error);
+      recordedSbSegsRef.current.delete(segment.UUID);
+    });
+  }, []);
   const endedHandledRef = useRef<string | null>(null);
   const watchedVisitRef = useRef<string | null>(null);
 
@@ -334,6 +353,7 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
   const streamingEnabled = experimentalStreaming && !isChildProfile && !skipStreaming;
   const playerKind = resolvePlayerKind({
     hasVideo: !!matchingVideo,
+    isLocal: matchingVideo?.local_source === 1,
     isLive: matchingVideo?.live_status === "live" || matchingVideo?.live_status === "upcoming",
     isUpcoming: matchingVideo?.live_status === "upcoming",
     downloadStatus,
@@ -352,7 +372,7 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
     // the iframe to report it means showing YouTube's own refusal notice first
     // — a dead end presented as the outcome, when the direct stream was always
     // going to be the answer.
-    iframeFallback: iframeFallback || matchingVideo?.embeddable === 0,
+    iframeFallback: embedKnownToRefuse(iframeFallback, matchingVideo?.embeddable),
     // Only audio mode waits. It needs the row twice over — to know whether it
     // is even allowed, and to ask the server for the track — so the embed
     // would play a second of video at someone who asked not to see any.
@@ -365,10 +385,16 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
   const privateVideoNotice = matchingVideo?.is_private === 1;
   const membersOnlyNotice = matchingVideo?.members_only === 1 && !isChildProfile && !privateVideoNotice;
   const playerTargetId = resolveWatchPlayerTarget(id, video?.video_id, missingVideoId);
+  // Once a video has been shown the page shell, and with it the player
+  // element and any fullscreen it is in, stays mounted while the next route's
+  // video loads.
+  const shellReadyRef = useRef(false);
+  if (video || videoMissing) shellReadyRef.current = true;
+  const shellReady = shellReadyRef.current;
   canAutoArchiveRef.current = canAutoArchiveVideo(video, id);
   keepWatchedInFeedRef.current = settings?.keep_watched_in_feed === "1";
   const audioModeAvailable = canUseWatchAudioMode({
-    childProfile: isChildProfile,
+    childProfile: isChildProfile || matchingVideo?.local_source === 1,
     hasVideo: Boolean(matchingVideo),
     liveStatus: matchingVideo?.live_status ?? "none",
     membersOnly: Boolean(membersOnlyNotice),
@@ -389,11 +415,12 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
     privateVideoNotice, resumeAtSeconds, sharedStartSeconds, startFromBeginning, video,
   });
   const currentPlaybackSeconds = useCallback(() => resolveShareTimestamp(
-    enhancePlayerStateRef.current?.state.currentTime,
+    playerKind === "youtube" && !audioActive && Date.now() - (enhancePlayerStateRef.current?.updatedAt ?? 0) < 2_500
+      ? enhancePlayerStateRef.current?.state.currentTime : undefined,
     () => playerRef.current?.getCurrentTime?.(),
     streamPositionRef.current,
     progressRef.current?.position,
-  ), [progressRef, streamPositionRef]);
+  ), [audioActive, playerKind, progressRef, streamPositionRef]);
   const keyboardSeekSeconds = Math.max(1, Number(settings?.keyboard_seek_seconds ?? "5") || 5);
   const screenshotFormat = parsePlayerScreenshotFormat(settings?.player_screenshot_format);
   const screenshotQuality = Math.min(1, Math.max(0.1, Number(settings?.player_screenshot_quality) || 0.92));
@@ -577,7 +604,7 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
 
   useEffect(() => {
     setVideoCreators([]);
-    if (!video?.video_id || video.is_private === 1) return;
+    if (!video?.video_id || video.is_private === 1 || video.local_source === 1) return;
     let cancelled = false;
     api.videoCreators(video.video_id)
       .then((result) => { if (!cancelled) setVideoCreators(result.creators); })
@@ -592,7 +619,7 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
     // unknown privacy state and again as soon as the video request resolves.
     if (!id || video?.video_id !== id) return;
     let cancelled = false;
-    Promise.allSettled([video?.is_private === 1 ? Promise.resolve({ chapters: [] }) : api.chapters(id), api.videoPlaylists(id)]).then(([chapterResult, playlistResult]) => {
+    Promise.allSettled([video?.is_private === 1 || video?.local_source === 1 ? Promise.resolve({ chapters: [] }) : api.chapters(id), video?.local_source === 1 ? Promise.resolve({ playlists: [] }) : api.videoPlaylists(id)]).then(([chapterResult, playlistResult]) => {
       if (cancelled) return;
       setChapters(chapterResult.status === "fulfilled" ? chapterResult.value.chapters : []);
       setVideoPlaylists(playlistResult.status === "fulfilled" ? playlistResult.value.playlists : []);
@@ -714,7 +741,7 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
   }, [nextPlaylistPath]);
 
   useEffect(() => {
-    if (!video || settings?.sponsorblock_enabled !== "1") {
+    if (!video || video.local_source === 1 || settings?.sponsorblock_enabled !== "1") {
       setSbSegments([]);
       return;
     }
@@ -750,31 +777,22 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
     archivedRef.current = false;
     setVideoUnavailable(false);
     window.scrollTo(0, 0);
-    /**
-     * Record the visit, once there is something to attach it to.
-     *
-     * "Continue watching" is built by joining a saved position to a history
-     * row, and a history row can only point at a video the library has. Sent
-     * as the page opened, this arrived before the import that creates that row
-     * for a video reached from search: the server found nothing to attach it
-     * to, wrote nothing, and said ok. The video kept its position, never got
-     * its history row, and so never came back — which is exactly the video
-     * somebody most wants offered back to them.
-     */
-    const recordVisit = (videoId: string) => {
-      // React StrictMode re-runs effects in development. Record one visit per
-      // actual route transition instead of inserting duplicate history rows.
-      if (isIncognitoMode() || watchedVisitRef.current === videoId) return;
-      watchedVisitRef.current = videoId;
-      api.watch(videoId, routePlaybackQueue ?? undefined).catch(() => {});
+    // A history row can only point at a video the library has. Opening a
+    // search or live result creates that row on demand, so the visit is sent
+    // once the video has loaded, never while the route is still resolving.
+    // React StrictMode re-runs effects in development: record one visit per
+    // actual route transition instead of inserting duplicate history rows.
+    const recordVisit = () => {
+      if (isIncognitoMode() || watchedVisitRef.current === id) return;
+      watchedVisitRef.current = id;
+      api.watch(id, routePlaybackQueue ?? undefined).catch(() => {});
     };
-
     api
       .video(id)
       .then((r) => {
         if (cancelled) return;
         setVideo(r.video);
-        recordVisit(id);
+        recordVisit();
         if (suggestionsFor.current !== id) {
           setRelated(withSuggestions(r.related, r.related_external, { allowed: r.downloads_allowed, enabled: r.downloads_enabled }));
           setRelatedFromYoutube((r.related_external?.length ?? 0) > 0);
@@ -782,8 +800,8 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
         setRelatedPending(Boolean(r.related_pending));
         // External video already in DB but its RSS siblings were cleared:
         // refresh them in the background so the "related" panel refills.
-        if (r.video.external && r.related.length === 0) {
-          api.videoInfo(id)
+        if (r.video.external && r.video.local_source !== 1 && r.related.length === 0) {
+          api.videoInfo(id, true)
             .then(() => api.video(id))
             .then((r2) => { if (!cancelled && suggestionsFor.current !== id) setRelated(withSuggestions(r2.related, r2.related_external, { allowed: r2.downloads_allowed, enabled: r2.downloads_enabled })); })
             .catch(() => {});
@@ -791,7 +809,7 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
       })
       .catch((e: Error) => {
         if (cancelled) return;
-        if (isMissingVideoError(e)) {
+        if (isMissingVideoError(e) && !id.startsWith("local:")) {
           setMissingVideoId(id);
           api.videoInfo(id)
             .then((r) => {
@@ -803,11 +821,12 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
                 setVideo(full.video);
                 // The import has just created the row, so the visit has
                 // somewhere to point now.
-                recordVisit(id);
+                recordVisit();
                 if (suggestionsFor.current !== id) setRelated(withSuggestions(full.related, full.related_external, { allowed: full.downloads_allowed, enabled: full.downloads_enabled }));
                 setRelatedPending(Boolean(full.related_pending));
                 setMissingVideoId(null);
                 setVideoInfo(null);
+                recordVisit();
               });
             })
             .catch(() => { if (!cancelled) setVideoUnavailable(true); });
@@ -905,24 +924,60 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
       .finally(() => setRefreshingSuggestions(false));
   }, [id, refreshingSuggestions]);
 
+  // A stream starts and ends on YouTube's clock, not ours. Follow its status so
+  // the player and chat switch over without a reload; a scheduled stream is
+  // also re-checked on a timer, because nothing announces when it begins.
+  const liveStatus = matchingVideo?.live_status;
+  useEffect(() => {
+    if (!id || (liveStatus !== "upcoming" && liveStatus !== "live")) return;
+    let cancelled = false;
+    const refresh = () => {
+      api.video(id).then(({ video: fresh }) => {
+        if (cancelled) return;
+        setVideo((current) => current?.video_id === fresh.video_id && current.live_status !== fresh.live_status ? fresh : current);
+      }).catch(() => {});
+    };
+    const unsubscribe = subscribeServerEvent("live", refresh);
+    const timer = liveStatus === "upcoming" ? window.setInterval(refresh, UPCOMING_STATUS_REFRESH_MS) : undefined;
+    return () => {
+      cancelled = true;
+      unsubscribe();
+      if (timer !== undefined) window.clearInterval(timer);
+    };
+  }, [id, liveStatus]);
+
   // When a video finishes: record completion, advance the playlist if any, else go back to where it was chosen.
   const handleEnded = useCallback(() => {
     if (!id) return;
     if (endedHandledRef.current === id) return;
     endedHandledRef.current = id;
     if (!isIncognitoMode()) api.complete(id).catch(() => {});
+    // The embed iframe stays across an advance, so its fullscreen survives one. Anything
+    // else ends here or shows page UI that a fullscreen iframe would cover.
+    const leaveEmbedFullscreen = () => {
+      if (document.fullscreenElement instanceof HTMLIFrameElement) void document.exitFullscreen().catch(() => {});
+    };
+    // Sleep timer on "End of video": the video counts as watched, but playback stops here.
+    // Consumed before the room check so an armed stop never lingers into an unrelated video.
+    if (consumeSleepEnd()) return leaveEmbedFullscreen();
     // A watch room is tied to one video. Keep the ended player and chat in
     // place instead of silently navigating the host away from every guest.
-    if (watchTogetherRoomId) return;
-    if (nextInPlaylistRef.current) navigate(nextInPlaylistRef.current, { state: { fromStart: true } });
+    if (watchTogetherRoomId) return leaveEmbedFullscreen();
+    if (nextInPlaylistRef.current) navigate(nextInPlaylistRef.current, { state: { fromStart: true, watchAutoplayTransition: true } });
     else if (queueEndAction === "advance") playNextQueueVideo();
-    else if (queueEndAction === "offer") showUpNextVideo();
-    else returnToWatchOrigin();
+    else {
+      leaveEmbedFullscreen();
+      if (queueEndAction === "offer") showUpNextVideo();
+      else returnToWatchOrigin();
+    }
   }, [id, navigate, playNextQueueVideo, queueEndAction, returnToWatchOrigin, showUpNextVideo, watchTogetherRoomId]);
+
+  // The timed sleep timer outlives any one player: whichever player is active (local, audio, embed) is paused.
+  useEffect(() => sleepTimer.onFire(() => playerRef.current?.pauseVideo?.()), []);
 
   const playNextVideo = useCallback(() => {
     if (watchTogetherRoomId) return;
-    if (nextPlaylistPath) navigate(nextPlaylistPath, { state: { fromStart: true } });
+    if (nextPlaylistPath) navigate(nextPlaylistPath, { state: { fromStart: true, watchAutoplayTransition: true } });
     else playNextQueueVideo();
   }, [navigate, nextPlaylistPath, playNextQueueVideo, watchTogetherRoomId]);
 
@@ -959,18 +1014,23 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
   }, [navigate, playbackQueue, playerRef]);
   const playPreviousVideo = useCallback(() => {
     if (watchTogetherRoomId) return;
-    if (previousPlaylistPath) navigate(previousPlaylistPath);
+    if (previousPlaylistPath) navigate(previousPlaylistPath, { state: { watchAutoplayTransition: true } });
     else playPreviousQueueVideo();
   }, [navigate, playPreviousQueueVideo, previousPlaylistPath, watchTogetherRoomId]);
   const canPlayNextVideo = !watchTogetherRoomId && Boolean(
     nextPlaylistPath || queueEndAction !== "stop",
   );
   const canPlayPreviousVideo = !watchTogetherRoomId && Boolean(previousPlaylistPath || hasPreviousQueueVideo);
-  const closeWatchMode = useCallback(() => {
+  const cinemaModeRef = useRef(cinemaMode);
+  cinemaModeRef.current = cinemaMode;
+  /** Closes the innermost open mode; false when there was nothing to close (Back may then leave the page). */
+  const closeWatchMode = useCallback((): boolean => {
     if (document.querySelector(".ui-dialog")) document.dispatchEvent(new Event(SHORTCUT_CLOSE_EVENT));
     else if (document.fullscreenElement) void document.exitFullscreen?.();
     else if ((document as any).pictureInPictureElement) void (document as any).exitPictureInPicture?.();
-    else setCinemaMode(false);
+    else if (cinemaModeRef.current) setCinemaMode(false);
+    else return false;
+    return true;
   }, []);
 
   const toggleFeedAutoplay = useCallback((next: boolean) => {
@@ -983,6 +1043,7 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
   useEffect(() => {
     endedHandledRef.current = null;
     enhancePlayerStateRef.current = null;
+    lastEnhanceSampleRef.current = null;
   }, [id]);
 
   useEffect(() => {
@@ -996,6 +1057,14 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
 
       if (message.type === "ready" || message.type === "state") {
         enhancePlayerStateRef.current = { state: message.payload.state, updatedAt: Date.now() };
+        // Enhance skips segments itself; recover the skip from the position jump.
+        const { currentTime, playbackRate, paused } = message.payload.state;
+        const sample: PlaybackSample = { currentTime, playbackRate, at: Date.now() };
+        const jump = paused || watchTogetherTransportLockedRef.current
+          ? null
+          : detectSponsorBlockJump(lastEnhanceSampleRef.current, sample, sbSegmentsRef.current);
+        lastEnhanceSampleRef.current = sample;
+        if (jump) recordSponsorBlockSkip(id, jump.segment, jump.skippedSeconds);
         try {
           if ("mediaSession" in navigator) {
             navigator.mediaSession.playbackState = message.payload.state.ended
@@ -1033,11 +1102,46 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
     };
     document.addEventListener(ENHANCE_BRIDGE_EVENTS.playerEvent, onPlayerEvent);
     return () => document.removeEventListener(ENHANCE_BRIDGE_EVENTS.playerEvent, onPlayerEvent);
-  }, [audioActive, canPlayNextVideo, canPlayPreviousVideo, closeWatchMode, id, keyboardSeekSeconds, navigate, playerKind, playNextVideo, playPreviousVideo, showShortcutFeedback, watchTogetherRoomId]);
+  }, [audioActive, canPlayNextVideo, canPlayPreviousVideo, closeWatchMode, id, keyboardSeekSeconds, navigate, playerKind, playNextVideo, playPreviousVideo, recordSponsorBlockSkip, showShortcutFeedback, watchTogetherRoomId]);
 
-  // Create the player (YT iframe or the ref populated by LocalPlayer) and poll
-  // progress every second. The poll runs against the shared YT-shaped player
-  // API, so progress saving, auto-archive and SponsorBlock work for both.
+  // Keep the YouTube iframe alive while the next route's metadata loads, so a
+  // playlist or queue advance does not tear it down and drop fullscreen. It is
+  // released only when another source replaces YouTube or the page is left.
+  const restrictedPlayer = membersOnlyNotice || privateVideoNotice;
+  // A page that has given up on the video swaps the embed for a notice, which the embed would
+  // otherwise outlive: youtubeEmbedMounted says no then, so the effect owning the embed destroys it.
+  const youtubeMounted = youtubeEmbedMounted({ shellReady, audioActive, restrictedPlayer: Boolean(restrictedPlayer), videoUnavailable: Boolean(videoUnavailable), playerKind, playerTargetId });
+  const youtubePlayer = useWatchYouTubePlayer({
+    enabled: youtubeMounted,
+    target: playerKind === "youtube" && playerTargetId ? {
+      videoId: playerTargetId,
+      startSeconds: playbackStartSeconds > 10 ? playbackStartSeconds : 0,
+      sharedStartSeconds,
+      autoplay: shouldAutoplayOnLoad,
+    } : null,
+    wrapRef: ytWrapRef,
+    playerRef,
+    title: matchingVideo?.title ?? "",
+    language: playerLanguage,
+    quality: settings?.player_quality,
+    getSpeed: () => Number(speedRef.current),
+    captionsOn: captionsDefaultOn,
+    captionsLanguage: captionsDefaultLang,
+    captionsOff: channelCaptionsOff,
+    transportLockedRef: watchTogetherTransportLockedRef,
+    requestPlayback: requestYouTubePlayback,
+    onEnded: () => handleEndedRef.current(),
+    onAutoplayBlocked: () => setYoutubeAutoplayBlocked(true),
+    onError: (code) => {
+      setYoutubeError(code);
+      // 100 = removed/private, 101/150 = embedding disabled: the embed will
+      // never play this, so let the direct stream take over when it can.
+      if (code === 100 || code === 101 || code === 150) setIframeFallback(true);
+    },
+  });
+
+  // Poll progress every second against the shared YT-shaped player API, so
+  // progress saving, auto-archive and SponsorBlock work for every player.
   useEffect(() => {
     if (!playerTargetId) return;
     const activeVideoId = playerTargetId;
@@ -1049,9 +1153,10 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
     let wasPlaying = false;
     let lastLifecycleFlushAt = 0;
 
-    const startSeconds = playbackStartSeconds;
-
     const poll = () => {
+      // The iframe keeps reporting the previous video until the next route's
+      // video starts; its position must not be saved against this route.
+      if (playerKind === "youtube" && !audioActive && !youtubePlayer.ownsPlayback()) return;
       const p = playerRef.current;
       const enhancedSnapshot = playerKind === "youtube" && !audioActive ? enhancePlayerStateRef.current : null;
       const enhancedState = enhancedSnapshot && Date.now() - enhancedSnapshot.updatedAt < 2_500 ? enhancedSnapshot.state : null;
@@ -1099,13 +1204,7 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
               const skippedSeconds = seg.segment[1] - position;
               p?.seekTo?.(seg.segment[1], true);
               showShortcutFeedback("sponsorblock", skippedSeconds, seg.category);
-              if (!isIncognitoMode() && !recordedSbSegsRef.current.has(seg.UUID)) {
-                recordedSbSegsRef.current.add(seg.UUID);
-                api.recordSponsorBlockSkip(activeVideoId, seg, skippedSeconds).catch((error) => {
-                  console.warn("SponsorBlock skip could not be recorded", error);
-                  recordedSbSegsRef.current.delete(seg.UUID);
-                });
-              }
+              recordSponsorBlockSkip(activeVideoId, seg, skippedSeconds);
               break;
             }
           }
@@ -1145,8 +1244,11 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
 
     if (membersOnlyNotice) return;
 
-    if (playerKind === "local" || playerKind === "stream" || audioActive) {
-      // LocalPlayer renders the <video> itself and fills playerRef via its ref.
+    // Decision/waiting/blocked panels have no player to drive. Audio mode swaps
+    // the iframe for the standalone <audio> proxy, so no YouTube player exists.
+    if (playerKind === "local" || playerKind === "stream" || playerKind === "youtube" || audioActive) {
+      // LocalPlayer renders the <video> itself and fills playerRef via its ref;
+      // useWatchYouTubePlayer does the same for the YouTube iframe.
       // In "stream" mode the duration is unknown, so poll() self-skips progress
       // saving and auto-archive — SponsorBlock/resume just wait for the download.
       const pollInterval = setInterval(poll, 1_000);
@@ -1157,115 +1259,7 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
       };
     }
 
-    // Decision/waiting/blocked panels have no player to drive. Audio mode swaps
-    // the iframe for the standalone <audio> proxy, so skip creating it entirely
-    // — and a page that has given up on the video swaps it for a notice, which
-    // is the case the embed used to outlive. See shouldDriveYouTubePlayer.
-    if (!shouldDriveYouTubePlayer({ playerKind, membersOnlyNotice, videoUnavailable })) return;
-
-    const wrap = ytWrapRef.current;
-    if (!wrap) return;
-    attachPageLifecycle();
-
-    const playerVars: Record<string, any> = {
-      autoplay: watchTogetherRoomId ? 0 : 1,
-      rel: 0,
-      iv_load_policy: 3,
-      playsinline: 1,
-      origin: window.location.origin,
-    };
-    if (startSeconds > 10) playerVars.start = startSeconds;
-    playerVars.hl = playerLanguage;
-    Object.assign(playerVars, captionPlayerVars(captionsDefaultOn, captionsDefaultLang));
-    if (settings?.player_quality && settings.player_quality !== "auto") playerVars.vq = settings.player_quality;
-
-    let pollInterval: ReturnType<typeof setInterval>;
-    let destroyed = false;
-    let youtubePlayer: WatchPlayerHandle | null = null;
-    const captionsOff = createCaptionsOffGuard(channelCaptionsOff || !captionsDefaultOn); // see watchCaptions.ts
-    // YT resets the rate to 1× on load, so apply the desired speed once the
-    // player is ready and again on the first PLAYING event to make it stick.
-    let speedApplied = false;
-    const applySpeed = (p: any) => {
-      try { p?.setPlaybackRate(Number(speedRef.current)); } catch {}
-    };
-
-    const inner = document.createElement("div");
-    inner.id = `yt-inner-${activeVideoId}`;
-    wrap.appendChild(inner);
-
-    loadYouTubeApi().then(() => {
-      if (destroyed) return;
-      const w = window as any;
-      youtubePlayer = new w.YT.Player(`yt-inner-${activeVideoId}`, {
-        host: "https://www.youtube-nocookie.com",
-        videoId: activeVideoId,
-        width: "100%",
-        height: "100%",
-        playerVars,
-        events: {
-          onReady: (e: any) => {
-            if (destroyed) return;
-            applySpeed(e.target);
-            const iframe = e.target?.getIframe?.() as HTMLIFrameElement | undefined;
-            if (iframe) {
-              iframe.setAttribute("aria-label", video?.title ?? "");
-              iframe.removeAttribute("title");
-            }
-            if (watchTogetherTransportLockedRef.current) {
-              if (iframe) iframe.tabIndex = -1;
-            }
-            captionsOff.ready(e.target);
-            if (!watchTogetherRoomId) requestYouTubePlayback();
-          },
-          onAutoplayBlocked: () => {
-            if (!destroyed) setYoutubeAutoplayBlocked(true);
-          },
-          onStateChange: (e: any) => {
-            // 1 === playing: apply the desired speed once (YT resets on load).
-            if (e?.data === 1) {
-              captionsOff.playing(e.target);
-              try { if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing"; } catch {}
-              if (!speedApplied) {
-                speedApplied = true;
-                applySpeed(e.target);
-              }
-            }
-            if (e?.data === 2) {
-              try { if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused"; } catch {}
-            }
-            // 0 === ended
-            if (e?.data === 0) {
-              try { if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "none"; } catch {}
-              if (!watchTogetherTransportLockedRef.current) handleEndedRef.current();
-            }
-          },
-          onError: (e: any) => {
-            if (destroyed) return;
-            const code = Number(e?.data) || null;
-            setYoutubeError(code);
-            // 100 = removed/private, 101/150 = embedding disabled: the embed will
-            // never play this, so let the direct stream take over when it can.
-            if (code === 100 || code === 101 || code === 150) setIframeFallback(true);
-          },
-        },
-      });
-      playerRef.current = youtubePlayer;
-
-      pollInterval = setInterval(poll, 1_000);
-    });
-
-    return () => {
-      destroyed = true;
-      captionsOff.dispose(); clearInterval(pollInterval);
-      saveOnExit();
-      if (youtubePlayer) {
-        try { youtubePlayer.destroy(); } catch {}
-        if (playerRef.current === youtubePlayer) playerRef.current = null;
-      }
-      while (wrap.firstChild) wrap.removeChild(wrap.firstChild);
-    };
-  }, [playerTargetId, membersOnlyNotice, videoUnavailable, playerKind, audioActive, requestYouTubePlayback, captionsDefaultOn, captionsDefaultLang, channelCaptionsOff, sharedStartSeconds]);
+  }, [playerTargetId, membersOnlyNotice, playerKind, audioActive, recordSponsorBlockSkip]);
 
   useYouTubeMediaSession({ audioActive, playerKind, playerRef, video, watchTogetherTransportLocked, onNext: canPlayNextVideo ? playNextVideo : undefined, onPrevious: canPlayPreviousVideo ? playPreviousVideo : undefined });
 
@@ -1360,21 +1354,36 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
     };
     const enterFullscreen = () => {
       const el = playerWrapRef.current;
-      if (!el || document.fullscreenElement) return;
-      if (el.requestFullscreen) {
-        el.requestFullscreen().catch(() => {});
-      } else {
-        const vid = el.querySelector("video") as any;
-        try { vid?.webkitEnterFullscreen?.(); } catch {}
-      }
+      if (el) enterPlayerFullscreen(el);
     };
     const onOrientation = () => {
       if (isLandscape()) enterFullscreen();
-      else if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+      else if (playerWrapRef.current) exitPlayerFullscreen(playerWrapRef.current);
+    };
+    // Screen orientation stays portrait when Android rotation lock is enabled.
+    // Sensor events still describe the physical device; require a stable pose
+    // and react only to transitions so a manual fullscreen exit stays respected.
+    let sensorPose: PhysicalOrientation = isLandscape() ? "landscape" : "portrait";
+    let candidate: PhysicalOrientation | null = null;
+    let candidateSince = 0;
+    const onDeviceOrientation = (event: DeviceOrientationEvent) => {
+      if (document.visibilityState === "hidden") return;
+      const pose = physicalOrientation(event.beta, event.gamma);
+      if (!pose) { candidate = null; return; }
+      if (pose !== candidate) {
+        candidate = pose;
+        candidateSince = performance.now();
+        return;
+      }
+      if (pose === sensorPose || performance.now() - candidateSince < 250) return;
+      sensorPose = pose;
+      if (pose === "landscape") enterFullscreen();
+      else if (playerWrapRef.current) exitPlayerFullscreen(playerWrapRef.current);
     };
     const orientation: any = (screen as any).orientation;
     orientation?.addEventListener?.("change", onOrientation);
     window.addEventListener("orientationchange", onOrientation);
+    window.addEventListener("deviceorientation", onDeviceOrientation);
     // Opened already in landscape: no rotation event will come. Try once —
     // the tap that navigated here usually still counts as user activation.
     let initialTimer: number | undefined;
@@ -1383,6 +1392,7 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
       if (initialTimer) window.clearTimeout(initialTimer);
       orientation?.removeEventListener?.("change", onOrientation);
       window.removeEventListener("orientationchange", onOrientation);
+      window.removeEventListener("deviceorientation", onDeviceOrientation);
     };
   }, [settings?.auto_fullscreen_landscape, id]);
 
@@ -1396,7 +1406,7 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
       if (matches("toggleTheater", e)) { e.preventDefault(); if (!e.repeat) setCinemaMode((v) => !v); }
       else if (matches("previousVideo", e)) { e.preventDefault(); if (!e.repeat && canPlayPreviousVideo) playPreviousVideo(); }
       else if (matches("nextVideo", e)) { e.preventDefault(); if (!e.repeat && canPlayNextVideo) playNextVideo(); }
-      else if (matches("close", e)) { e.preventDefault(); closeWatchMode(); }
+      else if (matches("close", e)) { if (closeWatchMode() || !remoteNavigationOn()) e.preventDefault(); }
       else if (matches("toggleFullscreen", e) && playerKind !== "local" && playerKind !== "stream") {
         e.preventDefault();
         if (!e.repeat) {
@@ -1415,6 +1425,7 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
   }, [audioActive, canPlayNextVideo, canPlayPreviousVideo, closeWatchMode, id, navigate, playNextVideo, playPreviousVideo, playerKind, settings?.keyboard_shortcuts, watchTogetherRoomId]);
 
   useYouTubeKeyboardShortcuts({
+    captionLanguage: captionsDefaultLang,
     audioActive,
     chapters,
     frameRate: Math.max(1, Number(settings?.enhance_frame_fps ?? 30) || 30),
@@ -1456,7 +1467,8 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
           setDownloadReadyToReload(true);
         }
         setBackgroundDownload({ percent: result.progress?.percent ?? null, speed: result.progress?.speed ?? null, error: result.download?.error ?? null });
-        setVideo((prev) => prev?.video_id === id ? { ...prev, download_status: status, download_pinned: result.download?.pinned ?? 0 } : prev);
+        // A "no download" answer while our own request is in flight predates the queued job.
+        setVideo((prev) => prev?.video_id === id && !(status === null && downloadRequestInFlightRef.current === id) ? { ...prev, download_status: status, download_pinned: result.download?.pinned ?? 0 } : prev);
       }).catch(() => {}).finally(() => {
         inFlight = false;
         if (isCurrent() && reloadQueued) { reloadQueued = false; load(); }
@@ -1526,10 +1538,14 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
     setDownloadReadyToReload(false);
     if (playerKind === "youtube") setPlayerSource("youtube");
     setVideo((prev) => prev ? { ...prev, download_status: "queued", download_pinned: keep ? 1 : prev.download_pinned } : prev);
-    api.requestDownload(video.video_id, false, keep).catch(() => {
+    downloadRequestInFlightRef.current = video.video_id;
+    api.requestDownload(video.video_id, false, keep).then((result) => {
+      setVideo((prev) => prev?.video_id === video.video_id ? { ...prev, download_status: result.download?.status ?? null } : prev);
+      if (!result.download) setDownloadRequestError(true);
+    }).catch(() => {
       setVideo((prev) => prev ? { ...prev, download_status: null } : prev);
       setDownloadRequestError(true);
-    });
+    }).finally(() => { if (downloadRequestInFlightRef.current === video.video_id) downloadRequestInFlightRef.current = null; });
   };
 
   const toggleDownloadPinned = () => {
@@ -1548,7 +1564,15 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
     setDownloadReadyToReload(false);
     setBackgroundDownload({ percent: null, speed: null, error: null });
     setVideo((prev) => prev ? { ...prev, download_status: null } : prev);
-    api.removeDownload(video.video_id).catch(() => {});
+    const videoId = video.video_id;
+    api.removeDownload(videoId).then((result) => {
+      // Removing the copy can also take the video off the schedule.
+      if (result.queue) {
+        const { status, bucket } = result.queue;
+        setVideo((prev) => prev?.video_id === videoId ? { ...prev, status, bucket } : prev);
+      }
+      emit("queue-changed");
+    }).catch(() => {});
   };
 
   const reloadDownloadedPlayer = () => {
@@ -1559,8 +1583,7 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
 
   useDocumentTitle((video?.title ?? videoInfo?.title ?? "").trim() || (id ? `Video ${id}` : "Video"));
 
-  // A preview is enough to draw the page: the row can arrive later.
-  if (!video && !videoMissing && !routePreview) return null;
+  if (!shellReady && !routePreview) return null;
 
   const reload = () => video && api.video(video.video_id).then((r) => setVideo(r.video));
 
@@ -1584,11 +1607,8 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
   };
 
   const shareLink = (destination: "webpage" | "youtube") => {
-    if (!video) return;
-    let seconds = 0;
-    if (shareWithTimestamp) {
-      seconds = resolveShareTimestamp(enhancePlayerStateRef.current?.state.currentTime, () => playerRef.current?.getCurrentTime?.(), streamPositionRef.current, progressRef.current?.position);
-    }
+    if (!video || (destination === "youtube" && video.local_source === 1)) return;
+    const seconds = shareWithTimestamp ? currentPlaybackSeconds() : 0;
     return destination === "webpage"
       ? `${window.location.origin}/watch/${video.video_id}${seconds ? `?t=${seconds}` : ""}`
       : markYouTubeUrl(`https://www.youtube.com/watch?v=${video.video_id}${seconds ? `&t=${seconds}s` : ""}`);
@@ -1807,6 +1827,7 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
     setSocialShareOpen,
     setSourceChoice,
     setSpeedOpen,
+    shouldAutoplayOnLoad,
     settings,
     shareLink,
     shareOpen,
@@ -1850,5 +1871,6 @@ export function useWatchPageController(audioModeRequested: boolean = false) {
     youtubeAutoplayBlocked,
     youtubeError,
     ytWrapRef,
+    youtubeMounted,
   };
 }

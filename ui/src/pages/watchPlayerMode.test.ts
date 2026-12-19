@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { resolvePlayerKind, shouldLatchCompletedDownload } from "./watchPlayerMode";
+import { embedKnownToRefuse, resolvePlayerKind, shouldLatchCompletedDownload, youtubeEmbedMounted } from "./watchPlayerMode";
 
 const base = {
   hasVideo: true,
@@ -36,6 +36,10 @@ describe("resolvePlayerKind", () => {
 
   test("plays an existing local file without waiting for policy requests", () => {
     expect(resolvePlayerKind({ ...base, downloadStatus: "done", playbackPolicyReady: false })).toBe("local");
+  });
+
+  test("plays local-channel media independent of YouTube download policy", () => {
+    expect(resolvePlayerKind({ ...base, isLocal: true, playbackPolicyReady: false, playerSource: "youtube" })).toBe("local");
   });
 
   test("always uses YouTube for a live or upcoming stream", () => {
@@ -143,5 +147,57 @@ describe("shouldLatchCompletedDownload", () => {
     expect(shouldLatchCompletedDownload("youtube", null, "done")).toBe(false);
     expect(shouldLatchCompletedDownload("local", "downloading", "done")).toBe(false);
     expect(shouldLatchCompletedDownload("stream", "downloading", "error")).toBe(false);
+  });
+});
+
+describe("embedKnownToRefuse", () => {
+  test("a video the uploader forbade outside youtube.com (embeddable 0) is known to refuse", () => {
+    expect(embedKnownToRefuse(false, 0)).toBe(true);
+  });
+
+  test("an unknown or allowed answer is not a refusal", () => {
+    expect(embedKnownToRefuse(false, null)).toBe(false);
+    expect(embedKnownToRefuse(false, undefined)).toBe(false);
+    expect(embedKnownToRefuse(false, 1)).toBe(false);
+  });
+
+  test("an embed that reported failure refuses whatever the row says", () => {
+    expect(embedKnownToRefuse(true, null)).toBe(true);
+    expect(embedKnownToRefuse(true, 1)).toBe(true);
+  });
+
+  // The decision as the page makes it: it routes the player.
+  test("sends a known refusal to the stream before the iframe is mounted, and an unknown one to the embed", () => {
+    const streaming = { ...base, streamingEnabled: true };
+    expect(resolvePlayerKind({ ...streaming, iframeFallback: embedKnownToRefuse(false, 0) })).toBe("stream");
+    expect(resolvePlayerKind({ ...streaming, iframeFallback: embedKnownToRefuse(false, null) })).toBe("youtube");
+    expect(resolvePlayerKind({ ...streaming, iframeFallback: embedKnownToRefuse(false, 1) })).toBe("youtube");
+  });
+});
+
+describe("youtubeEmbedMounted", () => {
+  const mounted = { shellReady: true, audioActive: false, restrictedPlayer: false, videoUnavailable: false, playerKind: "youtube" as const, playerTargetId: "abc" };
+
+  test("is mounted while the embed is what is shown", () => {
+    expect(youtubeEmbedMounted(mounted)).toBe(true);
+  });
+
+  // The bug this exists to prevent: the iframe plays on behind the "could not
+  // be loaded" notice once the page has given up on the video.
+  test("is not once the page has given up on the video", () => {
+    expect(youtubeEmbedMounted({ ...mounted, videoUnavailable: true })).toBe(false);
+  });
+
+  test("is not behind a members-only or private notice, in audio mode, or before the shell", () => {
+    expect(youtubeEmbedMounted({ ...mounted, restrictedPlayer: true })).toBe(false);
+    expect(youtubeEmbedMounted({ ...mounted, audioActive: true })).toBe(false);
+    expect(youtubeEmbedMounted({ ...mounted, shellReady: false })).toBe(false);
+  });
+
+  test("is not for the players the page renders itself, unless no target is known yet", () => {
+    for (const playerKind of ["local", "stream", "loading", "choice", "waiting", "blocked"] as const) {
+      expect(youtubeEmbedMounted({ ...mounted, playerKind })).toBe(false);
+      expect(youtubeEmbedMounted({ ...mounted, playerKind, playerTargetId: null })).toBe(true);
+    }
   });
 });

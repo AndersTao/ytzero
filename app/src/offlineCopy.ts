@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, utimesSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { DB_PATH } from "./db";
-import { cacheableVideoId, cachedEntry, pendingFetch, startFetch, type MediaKind, type PendingFetch } from "./compat/invidious/mediaCache";
+import { cacheableVideoId, cachedEntry, pendingFetch, startFetch, type MediaKind, type PendingFetch } from "./mediaRelay/cache";
 import { log } from "./logger";
 import { RELAY_HLS_HEIGHT } from "./relayHls";
 

@@ -1,80 +1,105 @@
 import { existsSync } from "node:fs";
 import { getDownload, listSubtitleFiles } from "../../downloader";
-import { knownSubtitleTracks, subtitleLanguages, subtitleTracks } from "../../subtitleTracks";
 import { log } from "../../logger";
-import { ADAPTIVE_HEIGHTS, BEST_HEIGHT, OFFERED_HEIGHTS, cachedEntry, cachedMedia, startFetch } from "./mediaCache";
-import { signedCaptionPath, signedMediaUrl } from "./media";
-import { channelThumbnails, labelledQualities, videoFromRow, type VideoRowLike } from "./shapes";
+import { availableSubtitlesForVideo, normalizeSubtitleLanguage } from "../../subtitleAvailability";
+import { subtitleLanguageLabel } from "../../subtitleLanguages";
+import { captionPreferences } from "./captionLanguages";
+import { signedCaptionPath, signedMediaUrl } from "./signedLinks";
+import { separateTrackFormats } from "./separateTracks";
+import type { ServedDownload } from "./servedDownload";
+import { channelThumbnails, escapeHtml, labelledQualities, videoFromRow, type VideoRowLike } from "./shapes";
+import { OFFERED_HEIGHTS, cachedEntry } from "../../mediaRelay/cache";
 
 export interface DetailRow extends VideoRowLike {
   channel_thumbnail?: string | null;
   channel_subscriber_count?: string | null;
+  members_only?: number | null;
+  is_private?: number | null;
+  is_unavailable?: number | null;
 }
 
 /**
  * How long a video's document may wait on subtitles nobody has resolved yet.
- *
- * The resolution is a yt-dlp run of five to seven seconds with no timeout of
- * its own, and until it returns the player has not been told where the video
- * is — so it is not five seconds of subtitles, it is five seconds of black
- * screen before anything can even be asked for.
- *
- * Past the budget the document goes out without them, and the run finishes
- * into the cache regardless: reopening the video has them. A short wait rather
- * than none because a video whose subtitles are already on disk answers
- * instantly, and that is most of a library.
+ * Resolution is a yt-dlp run of several seconds and the player has not been told
+ * where the video is until it returns. Past the budget the document goes out
+ * without them; the run finishes into the metadata cache regardless, so
+ * reopening the video has them.
  */
 const CAPTION_BUDGET_MS = 2_500;
 
-/**
- * Which subtitles this video can offer right now, and at what cost.
- *
- * The web player asks for the languages when the menu is opened, so nothing is
- * resolved until somebody wants it. A native client has no such moment: the
- * captions it will ever show are the ones declared in this document. So a
- * video with no file on disk pays one resolution here — bounded, and a failure
- * is logged and dropped, because subtitles nobody could list is not a reason to
- * refuse to play the video.
- */
-async function captionLanguages(userId: number, videoId: string): Promise<string[]> {
-  const files = await listSubtitleFiles(videoId);
-  if (files.length) return files.map((file) => file.lang);
+interface CaptionTrack { lang: string; label: string }
+
+async function captionTracks(userId: number, videoId: string): Promise<CaptionTrack[]> {
+  const tracks = new Map<string, CaptionTrack>();
+  if (await getDownload(userId, videoId)) {
+    for (const file of await listSubtitleFiles(videoId)) {
+      if (!existsSync(file.path)) continue;
+      const lang = normalizeSubtitleLanguage(file.lang);
+      tracks.set(lang, { lang, label: subtitleLanguageLabel(lang) });
+    }
+  }
+  let budget: ReturnType<typeof setTimeout> | undefined;
   try {
-    await Promise.race([
-      subtitleTracks(userId, videoId),
-      new Promise((resolve) => setTimeout(resolve, CAPTION_BUDGET_MS)),
+    const available = await Promise.race([
+      availableSubtitlesForVideo(userId, videoId, captionPreferences(userId)),
+      new Promise<null>((resolve) => { budget = setTimeout(() => resolve(null), CAPTION_BUDGET_MS); }),
     ]);
+    for (const subtitle of available ?? []) if (!tracks.has(subtitle.lang)) tracks.set(subtitle.lang, { lang: subtitle.lang, label: subtitle.label });
   } catch (error) {
     log.warn("invidious.captions_unresolved", { videoId, error: error instanceof Error ? error.message : String(error) });
+  } finally {
+    clearTimeout(budget);
   }
-  return subtitleLanguages(knownSubtitleTracks(userId, videoId));
+  return [...tracks.values()];
 }
 
+/** Baseline H.264 and AAC-LC: what YouTube's own progressive MP4 (the relay) carries. */
+const RELAY_CODECS = "avc1.42001E, mp4a.40.2";
+/** A kept copy is always H.264/AAC (converted when the download was not); High profile, as x264 writes by default. */
+const DOWNLOAD_CODECS = "avc1.640028, mp4a.40.2";
+
+/** The single muxed file this server can hand a player: its kept H.264/AAC copy when it has one, otherwise the profile's progressive stream. */
+function muxedStream(url: string, label: number, codecs: string) {
+  return {
+    url,
+    itag: label >= 720 ? "22" : "18",
+    type: `video/mp4; codecs="${codecs}"`,
+    container: "mp4",
+    quality: label >= 720 ? "hd720" : "medium",
+    qualityLabel: `${label}p`,
+    resolution: `${label}p`,
+    size: `${Math.round((label * 16) / 9)}x${label}`,
+  };
+}
+
+/** The quality the progressive relay carries (YouTube's own 360p MP4): its slot in a document, and what the cache fetches when the relay is refused. */
+export const RELAY_HEIGHT = OFFERED_HEIGHTS[OFFERED_HEIGHTS.length - 1];
+
 /**
- * Have something ready before the player asks for it.
- *
- * Both ways of serving a video cost seconds before their first byte — an
- * extraction, or a download — and a native player asks a moment after reading
- * this document, then hangs up rather than wait. Opening a video is intent to
- * play it, so the work starts here, beside the subtitle resolution this
- * request already waits on.
+ * The relay's own entry, then one more per higher quality the disk cache can
+ * serve, each labelled with what its file really is (see `labelledQualities`).
+ * The relay is a single stream, so the other qualities name their height and
+ * are answered by the cache alone.
  */
-export function warmMedia(userId: number, videoId: string): void {
-  void (async () => {
-    if (alreadyPlayable(cachedMedia(videoId, "muxed", BEST_HEIGHT), await getDownload(userId, videoId))) return;
-    // Cheap when it turns out to be unnecessary: the file is capped, evicted
-    // least-recently-served first, and makes the next play of it instant. The
-    // quality a client asks for first, so the warm one is the one wanted.
-    startFetch(userId, videoId, "muxed", BEST_HEIGHT);
-  })().catch(() => {});
+async function relayStreams(userId: number, videoId: string, origin: string) {
+  const relay = muxedStream(await signedMediaUrl(origin, userId, videoId), RELAY_HEIGHT, RELAY_CODECS);
+  const higher = labelledQualities(
+    OFFERED_HEIGHTS.filter((height) => height !== RELAY_HEIGHT),
+    (asked) => cachedEntry(videoId, "muxed", asked)?.height ?? null,
+  ).filter(({ label }) => label !== RELAY_HEIGHT);
+  return [
+    relay,
+    ...await Promise.all(higher.map(async ({ asked, label }) => muxedStream(
+      await signedMediaUrl(origin, userId, videoId, Date.now(), asked),
+      label,
+      RELAY_CODECS,
+    ))),
+  ];
 }
 
 /**
- * Whether this video can already be played without asking YouTube anything.
- *
- * A copy kept on disk is the whole point of keeping it. Warming past one meant
- * every opened video paid an extraction and, seconds later, downloaded a file
- * that was already there — on an address that is being watched for robots.
+ * Whether this video can already be played without asking YouTube anything: a
+ * cached file, or a finished download that is still on disk.
  */
 export function alreadyPlayable(
   cached: string | null,
@@ -85,96 +110,39 @@ export function alreadyPlayable(
 }
 
 /**
- * One video, as a client expects to receive it.
+ * One video as a client expects it.
  *
- * The stream it names is this server's own, never YouTube's. A CDN link
- * resolved with this instance's cookies answers 403 to the phone that would
- * follow it, and a client seeing a `googlevideo.com` host starts second-
- * guessing us — Yattee probes such a link with HEAD and rewrites its host to
- * proxy through the instance. Pointing at ourselves from the start is both
- * what works and what keeps the client out of the decision.
+ * The stream it names is this server's own, never a YouTube address: a CDN link
+ * resolved with this instance's cookies answers 403 to the phone that follows
+ * it. The link is signed, short-lived and bound to the asking profile.
  */
-export async function videoDetail(userId: number, row: DetailRow, origin: string) {
-  const downloaded = await getDownload(userId, row.video_id);
-  const live = row.live_status === "live";
-  const languages = await captionLanguages(userId, row.video_id);
+export async function videoDetail(userId: number, row: DetailRow, origin: string, served: ServedDownload | null) {
+  const playable = !row.members_only && !row.is_private && !row.is_unavailable && !["live", "upcoming"].includes(row.live_status ?? "");
+  const tracks = await captionTracks(userId, row.video_id);
   return {
     ...videoFromRow(row),
-    descriptionHtml: row.description ?? "",
+    descriptionHtml: escapeHtml(row.description ?? ""),
     authorThumbnails: channelThumbnails(row.channel_thumbnail),
     authorVerified: false,
     subCountText: row.channel_subscriber_count ?? "",
     allowRatings: true,
     isFamilyFriendly: true,
-    isListed: true,
+    isListed: !row.is_private,
     genre: "",
     keywords: [] as string[],
-    /*
-     * One entry per quality that can be served as a single muxed file, each
-     * saying its height.
-     *
-     * The height is not decoration: a client's downloader keeps only the
-     * streams that declare one — `resolution != nil` — so an entry without it
-     * is invisible to it, and asking to download the video fails before any
-     * request reaches this server. It is also what lets the viewer choose,
-     * since the link carries the choice and the fetch honours it.
-     */
-    formatStreams: live ? [] : await Promise.all(
-      labelledQualities(OFFERED_HEIGHTS, (asked) => cachedEntry(row.video_id, "muxed", asked)?.height ?? null)
-        .map(async ({ asked, label }) => ({
-          // The link asks for what selects the file; the label says what it is.
-          url: await signedMediaUrl(origin, row.video_id, asked),
-          itag: label >= 720 ? "22" : "18",
-          type: "video/mp4",
-          container: "mp4",
-          quality: label >= 720 ? "hd720" : "medium",
-          qualityLabel: `${label}p`,
-          resolution: `${label}p`,
-          size: `${Math.round((label * 16) / 9)}x${label}`,
-        })),
-    ),
-    /*
-     * The qualities that exist only as separate tracks.
-     *
-     * A client downloads these as two files and keeps them side by side — it
-     * asks for an audio track itself whenever the video one carries no sound —
-     * and its player pairs them, choosing a video-only stream only when the
-     * backend in use supports one. So resolution above what YouTube muxes
-     * costs nothing here: no assembly, two ordinary downloads.
-     */
-    adaptiveFormats: live ? [] : [
-      ...await Promise.all(
-        labelledQualities(ADAPTIVE_HEIGHTS, (asked) => cachedEntry(row.video_id, "video", asked)?.height ?? null)
-          .map(async ({ asked, label }) => ({
-            url: await signedMediaUrl(origin, row.video_id, asked, "video"),
-            itag: "137",
-            type: 'video/mp4; codecs="avc1.640028"',
-            container: "mp4",
-            encoding: "h264",
-            resolution: `${label}p`,
-            qualityLabel: `${label}p`,
-            fps: 30,
-          })),
-      ),
-      {
-        url: await signedMediaUrl(origin, row.video_id, BEST_HEIGHT, "audio"),
-        itag: "140",
-        // A client reads this and nothing else to know a track carries no
-        // picture: `type` starting with "audio/" is the whole test.
-        type: 'audio/mp4; codecs="mp4a.40.2"',
-        container: "m4a",
-        encoding: "aac",
-        audioQuality: "AUDIO_QUALITY_MEDIUM",
-        bitrate: "128000",
-      },
-    ],
-    captions: await Promise.all(languages.map(async (language) => ({
-      label: language,
-      languageCode: language,
-      url: await signedCaptionPath(row.video_id, language),
+    formatStreams: !playable ? [] : served
+      ? [muxedStream(await signedMediaUrl(origin, userId, row.video_id), served.height, DOWNLOAD_CODECS)]
+      : await relayStreams(userId, row.video_id, origin),
+    adaptiveFormats: playable ? await separateTrackFormats(userId, row.video_id, origin) : [],
+    captions: await Promise.all(tracks.map(async (track) => ({
+      label: track.label,
+      language_code: track.lang,
+      languageCode: track.lang,
+      url: await signedCaptionPath(userId, row.video_id, track.lang),
     }))),
     storyboards: [] as unknown[],
     recommendedVideos: [] as unknown[],
     dashUrl: "",
+    hlsUrl: "",
   };
 }

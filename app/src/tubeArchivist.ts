@@ -289,7 +289,10 @@ function scheduleWatchedFlush(delay = 60_000): void {
   if (watchedTimer) clearTimeout(watchedTimer);
   watchedTimer = null;
   if (!backgroundTasksEnabled() || !pluginEnabled(PLUGIN_ID) || !tubeArchivistConfigured()) return;
-  watchedTimer = setTimeout(() => void flushTubeArchivistWatched(), delay);
+  watchedTimer = setTimeout(() => void flushTubeArchivistWatched().catch((error) => {
+    log.warn("tubearchivist.watched_flush_failed", { error: error instanceof Error ? error.message : String(error) });
+    scheduleWatchedFlush();
+  }), delay);
 }
 
 export function stopTubeArchivistSync(): void {
@@ -440,7 +443,9 @@ export async function tubeArchivistComments(videoId: string): Promise<VideoComme
     is_favorited: comment?.is_favorited,
     author_is_uploader: comment?.author_is_uploader,
   })) : [];
-  return { comments: normalizeVideoComments(compatible), fetchedAt: new Date().toISOString(), cached: true };
+  const comments = normalizeVideoComments(compatible);
+  // The archive holds the full set it stored, so there is nothing more to ask YouTube for here.
+  return { comments, fetchedAt: new Date().toISOString(), cached: true, limit: comments.length, hasMore: false };
 }
 
 export async function claimTubeArchivistWatchedState(userId: number, videoId: string): Promise<void> {

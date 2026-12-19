@@ -12,7 +12,7 @@ import { videoSelect, type VideoRow } from "./videoRoutesSupport";
  * player response before the watch page chooses a player or download policy.
  */
 export async function refreshExternalWatchVideo(row: VideoRow, userId: number): Promise<VideoRow> {
-  if (row.external !== 1) return row;
+  if (row.external !== 1 || row.video_id.startsWith("local:")) return row;
   try {
     // This downloads the watch page, so it is a second free reading of the
     // panel beside the video — and the one that catches up a video imported

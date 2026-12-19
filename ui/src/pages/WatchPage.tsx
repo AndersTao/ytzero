@@ -47,7 +47,7 @@ import { VideoThumbnail, watchProgress } from "../components/VideoThumbnail";
 import { SchedulePicker, VideoScheduleActions } from "../components/VideoScheduleActions";
 import UpNextOverlay from "../components/UpNextOverlay";
 import { img, videoThumbnail } from "../img";
-import { Alert, Button, ButtonAnchor, Checkbox, IconButton, LocalToast, Menu, MenuItem, MenuSeparator, MenuStatus, Popover, ScrollArea, Switch } from "../components/ui";
+import { Alert, Button, ButtonAnchor, Checkbox, IconButton, Input, LocalToast, Menu, MenuItem, MenuSeparator, MenuStatus, Popover, ScrollArea, Switch } from "../components/ui";
 import { WatchPanel } from "../components/WatchPanel";
 import VideoCreators from "../components/VideoCreators";
 import { WatchBackToYouTube } from "../components/watch/WatchBackToYouTube";
@@ -59,12 +59,15 @@ import BookmarkEditor from "../components/BookmarkEditor";
 import PublicShareControl from "../components/PublicShareControl";
 import SocialShareDialog from "../components/social/SocialShareDialog";
 import { getWatchTogetherLabels, WatchTogetherJoinStatus, WatchTogetherPanelSlot } from "../components/social/WatchTogetherWatchUi";
+import YoutubeReferrerAlert from "../components/watch/YoutubeReferrerAlert";
 import WatchChapterPanel from "../components/watch/WatchChapterPanel";
 import WatchVideoDescription from "../components/watch/WatchVideoDescription";
 import WatchPlaylistPanel from "../components/watch/WatchPlaylistPanel";
 import WatchPlayerModeToggle from "../components/watch/WatchPlayerModeToggle";
 import WatchStreamUpgrade from "../components/watch/WatchStreamUpgrade";
 import WatchRestrictedPlayer from "../components/watch/WatchRestrictedPlayer";
+import WatchLiveChat, { type WatchLiveChatPlacement } from "../components/watch/WatchLiveChat";
+import { useMediaQuery } from "../useMediaQuery";
 import { colonDurationToSeconds, formatWatchTime } from "./watchRuntime";
 import { useWatchPageController } from "./useWatchPageController";
 import WatchPlayerFeedback from "./WatchPlayerFeedback";
@@ -72,6 +75,14 @@ import { useProfileAudioMode } from "../audioModePreference";
 import { useAppliedVideoCardActionConfig } from "../videoCardActionConfig";
 const TranscriptDialog = lazy(() => import("../components/TranscriptDialog"));
 const AudioModePlayer = lazy(() => import("../components/AudioModePlayer"));
+// TV playback controls load only where the browser can use them: Google Cast
+// in Chromium on secure pages, AirPlay in Safari. Hidden until device testing
+// is finished; the server-side media tickets stay available.
+const TV_PLAYBACK_ENABLED = false;
+const WatchCastControl = lazy(() => import("../components/watch/WatchCastControl"));
+const WatchAirPlayControl = lazy(() => import("../components/watch/WatchAirPlayControl"));
+const castSupported = TV_PLAYBACK_ENABLED && window.isSecureContext && "chrome" in window;
+const airPlaySupported = TV_PLAYBACK_ENABLED && "WebKitPlaybackTargetAvailabilityEvent" in window;
 
 /**
  * Something to look at while there is no row yet. The identifier alone names
@@ -120,6 +131,8 @@ export default function WatchPage() {
     observer.observe(wrap, { childList: true, subtree: true });
     return () => observer.disconnect();
   }, [activeVideoId, focusAudioActive, focusPlayerKind, focusPlayerWrapRef, playerReady]);
+  // Matches WatchPage.css: at this width the side column drops below the main one.
+  const singleColumn = useMediaQuery("(max-width: 1280px)");
   if (!controller) return null;
   const {
     activePlaylistItemRef,
@@ -223,6 +236,7 @@ export default function WatchPage() {
     setSocialShareOpen,
     setSourceChoice,
     setSpeedOpen,
+    shouldAutoplayOnLoad,
     settings,
     shareLink,
     shareOpen,
@@ -263,12 +277,17 @@ export default function WatchPage() {
     watchTogetherTransportLocked,
     youtubeAutoplayBlocked,
     youtubeError,
+    youtubeMounted,
     ytWrapRef,
   } = controller;
   const playbackSpeeds = resolvePlaybackSpeeds(settings?.player_speed_options, speed, video?.channel_playback_speed);
   const pendingVideoInfo = videoInfo ?? routePreview;
 
   const { errorText: watchTogetherError, transportLockLabel: watchTogetherTransportLockLabel } = getWatchTogetherLabels(watchTogether, t);
+  const liveChatShown = video != null && video.local_source !== 1 && !isChildProfile;
+  // Single column: right under the player. Theater on a wide screen: a column beside the
+  // player. Watch together already holds those spots, so with a room the chat stays aside.
+  const liveChatPlacement: WatchLiveChatPlacement = watchTogether.room ? "aside" : singleColumn ? "below" : cinemaMode ? "side" : "aside";
   return (
     <div className={`watch-layout${cinemaMode ? " theater" : ""}${watchTogether.room ? " together" : ""}`}>
       <div>
@@ -303,6 +322,9 @@ export default function WatchPage() {
               ref={playerWrapRef}
               className={`watch-player${audioActive ? " watch-player--audio" : ""}${usingLocal ? " watch-player--local" : ""}${watchTogetherTransportLocked ? " watch-player--transport-locked" : ""}`}
             >
+              {/* Stays in the tree between videos: the iframe inside is reused, so
+                  neither it nor fullscreen is lost when a playlist or queue advances. */}
+              <div ref={ytWrapRef} className="watch-player-yt" hidden={!youtubeMounted} tabIndex={-1} data-remote-player data-remote-focusable aria-label={video?.title} />
               {audioActive && video ? (
                 <Suspense fallback={null}>
                   <AudioModePlayer
@@ -317,11 +339,14 @@ export default function WatchPage() {
                     progressiveSrc={video.live_status === "live"
                       ? undefined
                       : playerKind === "local" ? api.streamUrl(video.video_id) : api.audioUrl(video.video_id)}
+                    // A kept file has no remote source to re-resolve when it stalls.
+                    retryRemoteSource={video.live_status === "live" || playerKind !== "local"}
                     live={video.live_status === "live"} videoId={video.video_id}
                     title={video.title} channelTitle={video.channel_title}
                     artworkUrl={videoThumbnail(video.thumbnail)}
                     startSeconds={video.live_status === "live" ? 0 : playbackStartSeconds}
                     playbackRate={video.live_status === "live" ? 1 : Number(speed)}
+                    autoplay={shouldAutoplayOnLoad}
                     keyboardSeekSeconds={keyboardSeekSeconds}
                     onEnded={video.live_status === "live" ? undefined : handleEnded} onReload={reload}
                     onNext={canPlayNextVideo ? playNextVideo : undefined} onPrevious={canPlayPreviousVideo ? playPreviousVideo : undefined}
@@ -340,13 +365,14 @@ export default function WatchPage() {
                 <LocalPlayer
                   key={`${video.video_id}-player-${sharedStartSeconds}`}
                   ref={playerRef}
+                  fullscreenRef={playerWrapRef}
                   durationSeconds={colonDurationToSeconds(video.duration)}
                   onError={exitStreaming} onExitStreaming={watchTogetherTransportLocked ? undefined : exitStreaming}
                   exitStreamingLabel={t("watchExitStreaming")}
                   onControlsVisibleChange={setPlayerControlsVisible}
                   src={api.directStreamUrl(video.video_id)}
                   poster={videoThumbnail(video.thumbnail)}
-                  autoplay={!watchTogetherRoomId}
+                  autoplay={shouldAutoplayOnLoad}
                   transportLocked={watchTogetherTransportLocked}
                   startSeconds={playbackStartSeconds}
                   playbackRate={Number(speed)}
@@ -363,6 +389,7 @@ export default function WatchPage() {
                   screenshotQuality={screenshotQuality}
                   screenshotFilenameTemplate={screenshotFilenameTemplate}
                   videoId={video.video_id}
+                  downloaded={false}
                   ccDefaultOn={captionsDefaultOn}
                   ccDefaultLang={captionsDefaultLang}
                   preferredSubtitleLanguages={[captionsDefaultLang, ...downloadSubtitleLanguages]}
@@ -377,9 +404,11 @@ export default function WatchPage() {
                 <LocalPlayer
                   key={`${video.video_id}-player-${sharedStartSeconds}`}
                   ref={playerRef}
-                  src={api.streamUrl(video.video_id)}
+                  fullscreenRef={playerWrapRef}
+                  src={video.local_source === 1 ? `/api/local-videos/${encodeURIComponent(video.video_id)}/media` : api.streamUrl(video.video_id)}
+                  compatibilitySrc={video.local_source !== 1 ? `${api.streamUrl(video.video_id)}?compat=1` : undefined}
                   poster={videoThumbnail(video.thumbnail)}
-                  autoplay={!watchTogetherRoomId}
+                  autoplay={shouldAutoplayOnLoad}
                   transportLocked={watchTogetherTransportLocked}
                   startSeconds={playbackStartSeconds}
                   playbackRate={Number(speed)}
@@ -397,7 +426,8 @@ export default function WatchPage() {
                   screenshotFormat={screenshotFormat}
                   screenshotQuality={screenshotQuality}
                   screenshotFilenameTemplate={screenshotFilenameTemplate}
-                  videoId={video.video_id}
+                  videoId={video.local_source === 1 ? undefined : video.video_id}
+                  downloaded={downloadStatus === "done"}
                   ccDefaultOn={captionsDefaultOn}
                   ccDefaultLang={captionsDefaultLang}
                   preferredSubtitleLanguages={[captionsDefaultLang, ...downloadSubtitleLanguages]}
@@ -531,11 +561,10 @@ export default function WatchPage() {
           </div>
           </div>
           <WatchTogetherPanelSlot controller={watchTogether} errorText={watchTogetherError} />
+          {liveChatShown && liveChatPlacement !== "aside" && <WatchLiveChat key={liveChatPlacement} videoId={video.video_id} liveStatus={video.live_status} placement={liveChatPlacement} />}
         </div>
         <WatchTogetherJoinStatus controller={watchTogether} errorText={watchTogetherError} roomId={watchTogetherRoomId} />
-        {playerKind === "youtube" && !audioActive && youtubeError === 153 && (
-          <Alert className="youtube-referrer-alert-layout" variant="warning" icon={<AlertTriangle />} title={t("youtubeReferrerErrorTitle")}>{t("youtubeReferrerErrorHint")}</Alert>
-        )}
+        {playerKind === "youtube" && !audioActive && youtubeError === 153 && <YoutubeReferrerAlert />}
         {(video ?? pendingVideoInfo) && (
           <div className="watch-title-row">
             <h1 className="watch-title">{video?.title ?? pendingVideoInfo?.title}</h1>
@@ -615,6 +644,19 @@ export default function WatchPage() {
               <span className="btn-label">{t("like")}</span>
             </Button>
             <WatchPlayerModeToggle placement="actions" active={audioActive} available={audioModeAvailable} audioLabel={t("playerAudioMode")} videoLabel={t("playerAudioModeExit")} onToggle={(active) => { capturePlaybackPosition(); setAudioMode(active); }} />
+            {castSupported && <Suspense fallback={null}>
+              <WatchCastControl
+                videoId={video.video_id}
+                title={video.title}
+                channelTitle={video.channel_title}
+                live={video.live_status === "live"}
+                playerRef={playerRef}
+                disabled={watchTogetherTransportLocked}
+              />
+            </Suspense>}
+            {airPlaySupported && <Suspense fallback={null}>
+              <WatchAirPlayControl videoId={video.video_id} live={video.live_status === "live"} playerRef={playerRef} disabled={watchTogetherTransportLocked} />
+            </Suspense>}
             <div className="watch-action-group watch-action-group--playback">
             <IconButton
               className="watch-action-desktop watch-action-medium"
@@ -681,7 +723,7 @@ export default function WatchPage() {
             </Popover>
             </div>
             <div className="watch-action-group watch-action-group--utility">
-            {watchTogetherEnabled && video.is_private !== 1 && video.members_only !== 1 && video.live_status !== "live" && video.live_status !== "upcoming" && <IconButton
+            {watchTogetherEnabled && video.local_source !== 1 && video.is_private !== 1 && video.members_only !== 1 && video.live_status !== "live" && video.live_status !== "upcoming" && <IconButton
               variant={watchTogether.room ? "secondary" : "default"}
               label={t("watchTogetherAction")}
               aria-pressed={Boolean(watchTogether.room)}
@@ -714,16 +756,18 @@ export default function WatchPage() {
                   </Menu>}
                   <label className="share-link-label">{settings?.app_name || "YT Zero"}</label>
                   <div className="share-link-field">
-                    <input readOnly value={shareLink("webpage") ?? ""} aria-label={settings?.app_name || "YT Zero"} />
+                    <Input readOnly value={shareLink("webpage") ?? ""} aria-label={settings?.app_name || "YT Zero"} />
                     <IconButton variant="ghost" label={t("copyLink")} onClick={() => copyShareLink("webpage")}><Copy /></IconButton>
                   </div>
-                  <label className="share-link-label">YouTube</label>
-                  <div className="share-link-field">
-                    <input readOnly value={shareLink("youtube") ?? ""} aria-label="YouTube" />
-                    <IconButton variant="ghost" label={t("copyLink")} onClick={() => copyShareLink("youtube")}><Copy /></IconButton>
-                  </div>
+                  {video.local_source !== 1 && <>
+                    <label className="share-link-label">YouTube</label>
+                    <div className="share-link-field">
+                      <Input readOnly value={shareLink("youtube") ?? ""} aria-label="YouTube" />
+                      <IconButton variant="ghost" label={t("copyLink")} onClick={() => copyShareLink("youtube")}><Copy /></IconButton>
+                    </div>
+                  </>}
                   <Checkbox className="share-timestamp-option" label={t("includeCurrentTime")} checked={shareWithTimestamp} onChange={(event) => setShareWithTimestamp(event.target.checked)} />
-                  {video.is_private !== 1 && video.members_only !== 1 && video.is_unavailable !== 1 && <PublicShareControl resourceType="video" resourceId={video.video_id} embedded />}
+                  {video.local_source !== 1 && video.is_private !== 1 && video.members_only !== 1 && video.is_unavailable !== 1 && <PublicShareControl resourceType="video" resourceId={video.video_id} embedded currentTimeSeconds={shareWithTimestamp ? currentPlaybackSeconds : undefined} />}
                 </div>
               </Popover>
               {copyKey > 0 && <LocalToast key={copyKey}>{t("copied")}</LocalToast>}
@@ -778,7 +822,7 @@ export default function WatchPage() {
                           trigger={<button className="more-item-always"><Bookmark /> {t("bookmarkAction")}</button>}
                         />
                       </div>
-                      {downloadsEnabled && !isChildProfile && video.is_private !== 1 && video.live_status !== "live" && video.live_status !== "upcoming" && downloadStatus !== "done" && downloadStatus !== "queued" && downloadStatus !== "downloading" && (
+                      {downloadsEnabled && !isChildProfile && video.local_source !== 1 && video.is_private !== 1 && video.live_status !== "live" && video.live_status !== "upcoming" && downloadStatus !== "done" && downloadStatus !== "queued" && downloadStatus !== "downloading" && (
                         <div className="more-menu-section">
                           <MenuSeparator />
                           <div className="more-menu-section-label">{t("localDownload")}</div>
@@ -790,7 +834,7 @@ export default function WatchPage() {
                           </MenuItem>
                         </div>
                       )}
-                      {downloadsEnabled && !isChildProfile && downloadStatus === "done" && (
+                      {downloadsEnabled && !isChildProfile && video.local_source !== 1 && downloadStatus === "done" && (
                         <div className="more-menu-section">
                           <MenuSeparator />
                           <div className="more-menu-section-label">{t("downloadedVideo")}</div>
@@ -906,7 +950,7 @@ export default function WatchPage() {
           description={video.description}
           likes={video.likes}
           publishedAt={video.published_at}
-          showYouTube={!isChildProfile}
+          showYouTube={!isChildProfile && video.local_source !== 1}
           videoId={video.video_id}
           views={video.views}
         />}
@@ -993,7 +1037,7 @@ export default function WatchPage() {
             )}
           </div>
         )}
-        {showComments && video && !(isChildProfile && childDownloadsOnly) && (
+        {showComments && video && video.local_source !== 1 && !(isChildProfile && childDownloadsOnly) && (
           <VideoComments
             key={video.video_id}
             videoId={video.video_id}
@@ -1010,6 +1054,7 @@ export default function WatchPage() {
         )}
       </div>
       <aside>
+        {liveChatShown && liveChatPlacement === "aside" && <WatchLiveChat key="aside" videoId={video.video_id} liveStatus={video.live_status} placement="aside" />}
         {playlistId && playlistVideos.length > 0 && (
           <WatchPlaylistPanel
             activeItemRef={activePlaylistItemRef}

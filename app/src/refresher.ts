@@ -1,5 +1,5 @@
 import { database } from "./database";
-import { classifyIsShort, fetchChannelAbout, fetchChannelFeed, fetchChannelPlaylists, fetchChannelStreams, fetchChannelSubscriberCountFromWatch, fetchChannelVideos, fetchChannelVideosDurations, fetchLiveInfo, fetchPlaylistFeed, fetchPlaylistSnapshot, fetchVideoInfo, fetchVideoPublishedAt, isPrivateVideoError } from "./youtube";
+import { classifyIsShort, fetchChannelAbout, fetchChannelFeed, fetchChannelPlaylists, fetchChannelStreams, fetchChannelSubscriberCountFromWatch, fetchChannelVideos, fetchChannelVideosDurations, fetchLiveInfo, fetchPlaylistFeed, fetchPlaylistSnapshot, fetchVideoInfo, fetchVideoPublishedAt, isDeletedVideoError, isPrivateVideoError } from "./youtube";
 import { MetadataCookieFallbackBudget } from "./videoMetadataFallback"; import { isRecordedStream } from "./streamVerification"; import { lookUpVideoNoting, MEMBERS_MARKED_COLUMN, MEMBERS_ONLY_RECHECK_DUE, reopenNoLengthVideosOnce, SCHEDULED_START_PENDING } from "./videoLookupNotes";
 import { applyAutoTags } from "./autotags";
 import { applyPlaylistRulesToVideo } from "./userPlaylists";
@@ -23,6 +23,7 @@ import { syncChannelVideoAvailability } from "./videoAvailabilitySync";
 import { fetchChannelHistory, isRecentUpload } from "./channelHistory"; import { videosWorthImporting } from "./channelPlaylistImport";
 import { isYouTubeRefusal, videoInfoRefusalQuiet, YouTubeRefusingError } from "./youtubeRefusalQuiet";
 import { inferIsShortFromMetadata, shortCheckRetryInterval } from "./shortClassification";
+import { isLocalChannelId } from "./localChannels";
 const upsertVideo = refilteringWrites(database.prepare(RSS_VIDEO_UPSERT_SQL)); // a changed title is filtered again
 const videoExists = database.prepare("SELECT 1 FROM videos WHERE video_id = ?");
 // Politeness limits for the playlist scan during a manual sync, to avoid
@@ -56,6 +57,7 @@ async function feedRefreshCandidates(): Promise<RefreshCandidate[]> {
     FROM channels c
     WHERE c.channel_id IN (SELECT channel_id FROM user_channels WHERE followed = 1)
       AND c.manual_status = 'active'
+      AND c.channel_id NOT LIKE 'local:%'
   `).all() as {
     channel_id: string;
     added_at: string | null;
@@ -258,10 +260,19 @@ const ensureChannel = database.prepare(`
  * The channel row is created (as external) when not already present.
  */
 export async function importPlaylistVideos(playlistId: string, force = false, userId?: number, recentOnly = false): Promise<{ added: number; channelId: string }> {
-  const feed = await fetchPlaylistFeed(playlistId, force, userId);
-  if (!feed.channelId) return { added: 0, channelId: "" };
+  // RSS-less playlists (podcasts) have no feed. The owner then comes from the
+  // channel playlists tab that listed them, or from the playlist's own videos.
+  const loadedFeed = await fetchPlaylistFeed(playlistId, force, userId).catch((error) => {
+    if (isYouTubeRateLimitError(error) || isYouTubeRefusalError(error)) throw error;
+    return null;
+  });
+  const feed = { ...(loadedFeed ?? { playlistId, title: "", channelId: "", channelTitle: "", videos: [] }) };
+  if (!feed.channelId) {
+    const known = await database.prepare("SELECT channel_id FROM channel_playlists WHERE playlist_id = ?").get(playlistId) as { channel_id: string } | null;
+    feed.channelId = known?.channel_id ?? "";
+  }
   const snapshot = await fetchPlaylistSnapshot(playlistId, force, userId).catch((error) => {
-    if (isYouTubeRateLimitError(error)) throw error;
+    if (isYouTubeRateLimitError(error) || !loadedFeed) throw error;
     return {
       videos: feed.videos.map((video, index) => ({
         videoId: video.videoId, title: video.title, thumbnail: video.thumbnail,
@@ -271,6 +282,12 @@ export async function importPlaylistVideos(playlistId: string, force = false, us
       complete: false,
     };
   });
+  if (!feed.channelId) {
+    const owners = new Set(snapshot.videos.map((video) => video.channelId).filter(Boolean));
+    if (owners.size === 1) feed.channelId = [...owners][0];
+  }
+  if (!feed.channelId) return { added: 0, channelId: "" };
+  if (!feed.channelTitle) feed.channelTitle = snapshot.videos.find((video) => video.channelId === feed.channelId && video.channelTitle)?.channelTitle ?? "";
   const richById = new Map(feed.videos.map((video) => [video.videoId, video]));
   const videos = await videosWorthImporting(snapshot.videos, (videoId) => richById.get(videoId)?.publishedAt, recentOnly); // see channelPlaylistImport
 
@@ -384,6 +401,7 @@ export async function syncChannelPlaylists(channelId: string, userId?: number): 
 }
 
 export async function refreshChannel(channelId: string, userId?: number): Promise<{ added: number }> {
+  if (isLocalChannelId(channelId)) throw new Error("local channels must be scanned from their folder");
   const startedAt = Date.now();
   const feed = await fetchChannelFeed(channelId, userId);
   const inheritChannelTags = database.prepare(
@@ -403,21 +421,17 @@ export async function refreshChannel(channelId: string, userId?: number): Promis
       log.info("video.added", { source: "rss", channelId, videoId: v.videoId, title: v.title, publishedAt: v.publishedAt });
     }
   }
-  /*
-   * A video that has just arrived is listed under the title its uploader
-   * wrote, because that is all the feed carries. The channel page is read in
-   * the language this library is kept in and knows the title a reader here
-   * should see — so when something new came in, it is worth the one request
-   * that fetches it, and the titles of everything else the page lists come
-   * back with it.
-   *
-   * Only when something arrived: a channel that added nothing has nothing to
-   * relabel, and asking anyway would be a request every quarter of an hour per
-   * followed channel, for ever.
-   */
+  // The feed's /shorts/ link is authoritative and costs no extra request, so
+  // settle it before any YouTube call below can be refused.
+  const markRssShort = database.prepare("UPDATE videos SET is_short = 1, short_check_next_attempt_at = NULL WHERE video_id = ? AND COALESCE(is_short, 0) = 0");
+  for (const v of feed.videos) {
+    if (v.isShort && (await markRssShort.run(v.videoId)).changes > 0) log.info("video.short_checked", { videoId: v.videoId, isShort: true, source: "rss" });
+  }
+  // RSS carries the uploader's title. Only a newly arriving upload warrants
+  // an extra channel-page request to display YouTube's translated card title.
   if (added > 0) {
     try {
-      const listed = await fetchChannelVideos(channelId);
+      const listed = await fetchChannelVideos(channelId, userId);
       const rows = await database.prepare(
         `SELECT video_id, title FROM videos WHERE channel_id = ? AND video_id IN (${feed.videos.map(() => "?").join(",") || "NULL"})`
       ).all(channelId, ...feed.videos.map((video) => video.videoId)) as { video_id: string; title: string }[];
@@ -426,6 +440,7 @@ export async function refreshChannel(channelId: string, userId?: number): Promis
       for (const update of updates) await relabel.run(update.title, update.videoId);
       if (updates.length) log.info("channel.titles_localised", { channelId, relabelled: updates.length });
     } catch (error) {
+      if (isYouTubeRateLimitError(error)) throw error;
       // The full sync reads the same page and will do it then: a title in the
       // wrong language is worth one attempt, not a failed refresh.
       log.warn("channel.title_localisation_failed", { channelId, error: error instanceof Error ? error.message : String(error) });
@@ -475,27 +490,6 @@ export async function refreshChannel(channelId: string, userId?: number): Promis
 }
 
 /**
- * How long to leave a video alone after an answer that settled nothing.
- *
- * An unknown stays unknown on purpose — writing "not a short" on a guess
- * would let an automatic job act on it — but leaving the row as it was meant
- * the same video came back every refresh, for ever, one request at a time.
- */
-const SHORT_RETRY_BASE_MS = 30 * 60_000;
-const SHORT_RETRY_MAX_MS = 24 * 60 * 60_000;
-const shortRetry = new Map<string, { attempts: number; nextAt: number }>();
-
-export function shortCheckBackoffMs(attempts: number): number {
-  return Math.min(SHORT_RETRY_BASE_MS * 2 ** (Math.max(1, attempts) - 1), SHORT_RETRY_MAX_MS);
-}
-
-export interface ShortsBackfillSummary {
-  checked: number;
-  resolved: number;
-  postponed: number;
-}
-
-/**
  * Resolve is_short for videos that haven't been checked yet (is_short IS NULL).
  * Limited per call to stay polite to YouTube; unknowns remain pending so an
  * automatic job cannot mistake them for regular videos.
@@ -504,9 +498,8 @@ export async function backfillShorts(
   videoIds?: string[],
   limit = SHORTS_BATCH_SIZE,
   classify: (videoId: string, title: string) => Promise<boolean | null> = classifyIsShort,
-  refusing: () => boolean = () => videoInfoRefusalQuiet.quiet(),
-): Promise<ShortsBackfillSummary> {
-  let rows: { video_id: string; title: string }[];
+): Promise<void> {
+  let rows: StoredShortCandidate[];
   if (videoIds && videoIds.length > 0) {
     const ph = videoIds.map(() => "?").join(",");
     rows = await database
@@ -529,38 +522,23 @@ export async function backfillShorts(
                 LIMIT ?`)
       .all(VIDEO_MAINTENANCE_CUTOFF, limit) as StoredShortCandidate[];
   }
-  const setShort = database.prepare("UPDATE videos SET is_short = ? WHERE video_id = ?");
-  const now = Date.now();
-  // A video asked about recently and not settled is left where it was. Asking
-  // again on the next tick is a request every few minutes, for ever, about a
-  // question YouTube has already declined to answer.
-  const due = rows.filter((r) => (shortRetry.get(r.video_id)?.nextAt ?? 0) <= now);
-  let resolved = 0;
-  let postponed = 0;
   let checked = 0;
-  for (const r of due) {
-    // The refusal is of the address, not of these videos. Carrying on spends a
-    // request to be told so again — and the unanswered check was counted
-    // against the video, backing it off for up to a day over a question that
-    // was never put. A refusal that starts mid-pass ends the pass.
-    if (refusing()) break;
-    checked++;
-    const short = await classify(r.video_id, r.title);
-    if (short !== null) {
-      await setShort.run(short ? 1 : 0, r.video_id);
-      shortRetry.delete(r.video_id);
-      resolved++;
-    } else {
-      const attempts = (shortRetry.get(r.video_id)?.attempts ?? 0) + 1;
-      const delayMs = shortCheckBackoffMs(attempts);
-      shortRetry.set(r.video_id, { attempts, nextAt: Date.now() + delayMs });
-      postponed++;
-      log.info("video.short_unknown", { videoId: r.video_id, attempts, retryInMin: Math.round(delayMs / 60_000) });
+  for (const r of rows) {
+    // YouTube is refusing this address: the check would not be put at all, and
+    // must not count as one that settled nothing.
+    if (videoInfoRefusalQuiet.quiet()) break;
+    try {
+      const result = await resolveStoredShort(r, false, classify);
+      if (result.attempted) checked++;
+    } catch (error) {
+      if (isYouTubeRefusalError(error)) {
+        log.info("video.shorts_backfill_halted", { checked, skipped: rows.length - checked });
+        break;
+      }
+      throw error;
     }
-    if (short !== null) log.info("video.short_checked", { videoId: r.video_id, isShort: short });
     await Bun.sleep(120);
   }
-  return { checked, resolved, postponed };
 }
 
 interface StoredShortCandidate {
@@ -592,7 +570,15 @@ const completeShortCheck = database.prepare(`
   WHERE video_id = ? AND is_short IS NULL
 `);
 
-async function resolveStoredShort(candidate: StoredShortCandidate, force = false): Promise<{ attempted: boolean; resolved: boolean }> {
+// A refused check never reached YouTube for this video: restore its schedule
+// instead of letting an address-wide refusal push it back by hours.
+const releaseShortCheck = database.prepare(`
+  UPDATE videos
+  SET short_check_attempts = ?, short_check_next_attempt_at = ?
+  WHERE video_id = ? AND is_short IS NULL
+`);
+
+async function resolveStoredShort(candidate: StoredShortCandidate, force = false, classify: (videoId: string, title: string) => Promise<boolean | null> = classifyIsShort): Promise<{ attempted: boolean; resolved: boolean }> {
   const local = inferIsShortFromMetadata(candidate.title, candidate.duration);
   if (local !== null) {
     const resolved = (await saveKnownShort.run(local ? 1 : 0, candidate.video_id)).changes > 0;
@@ -607,7 +593,15 @@ async function resolveStoredShort(candidate: StoredShortCandidate, force = false
   const reservation = await reserveShortCheck.run(retryInterval, candidate.video_id, force ? 1 : 0);
   if (reservation.changes === 0) return { attempted: false, resolved: false };
 
-  const short = await classifyIsShort(candidate.video_id, candidate.title);
+  let short: boolean | null;
+  try {
+    short = await classify(candidate.video_id, candidate.title);
+  } catch (error) {
+    if (isYouTubeRefusalError(error)) {
+      await releaseShortCheck.run(Number(candidate.short_check_attempts ?? 0), candidate.short_check_next_attempt_at, candidate.video_id);
+    }
+    throw error;
+  }
   const resolved = short !== null && (await completeShortCheck.run(short ? 1 : 0, candidate.video_id)).changes > 0;
   log.info("video.short_checked", {
     videoId: candidate.video_id,
@@ -746,6 +740,7 @@ export async function syncChannelMissingMetadata(channelId: string): Promise<Cha
 }
 
 export async function refreshLiveStatus(channelId: string, options: { notify?: boolean; userId?: number } = {}): Promise<boolean> {
+  if (isLocalChannelId(channelId)) return false;
   const activeStatusRows = () => database.prepare(
     "SELECT video_id, live_status FROM videos WHERE channel_id = ? AND live_status IN ('live', 'upcoming')"
   ).all(channelId) as Promise<StoredLiveStatus[]>;
@@ -984,6 +979,7 @@ export function syncChannel(channelId: string, userId?: number): Promise<Channel
   // Register before the first await so a background batch cannot slip in
   // between a route-level guard and this channel's initial status query.
   const task = (async () => {
+    if (isLocalChannelId(channelId)) throw new Error("local channels must be scanned from their folder");
     const status = await database.prepare("SELECT manual_status FROM channels WHERE channel_id=?").get(channelId) as { manual_status: string } | null;
     if (status && status.manual_status !== "active") throw new Error(`channel sync disabled (${status.manual_status})`);
     return runChannelSync(channelId, userId);
@@ -1007,6 +1003,7 @@ export function syncChannelRecent(channelId: string, userId?: number): Promise<C
   if (current) return current;
   // Register before the first await, for the same reason as the full sync.
   const task = (async () => {
+    if (isLocalChannelId(channelId)) throw new Error("local channels must be scanned from their folder");
     const status = await database.prepare("SELECT manual_status FROM channels WHERE channel_id=?").get(channelId) as { manual_status: string } | null;
     if (status && status.manual_status !== "active") throw new Error(`channel sync disabled (${status.manual_status})`);
     // A channel page can be opened before the channel is followed or otherwise
@@ -1041,6 +1038,7 @@ export async function refreshAvatarsBatch(limit = 4) {
       `SELECT channel_id FROM channels
        WHERE channel_id IN (SELECT channel_id FROM user_channels WHERE followed = 1)
          AND manual_status = 'active'
+         AND channel_id NOT LIKE 'local:%'
          AND COALESCE(avatar_checked_at, '1970-01-01') <= datetime('now', '-7 days')
          AND COALESCE(avatar_refresh_attempted_at, '1970-01-01') <= datetime('now', '-6 hours')
        ORDER BY COALESCE(avatar_checked_at, '1970-01-01') ASC LIMIT ?`
@@ -1280,7 +1278,7 @@ const IMPORT_RETRY_MAX_MS = 6 * 60 * 60_000;
 
 const enrichImportedVideo = database.prepare(`
   UPDATE videos SET
-    channel_id = ?, title = ?, description = ?, thumbnail = ?,
+    channel_id = ?, title = ?, uploader_title = ?, description = ?, thumbnail = ?,
     published_at = CASE WHEN public_at IS NULL THEN COALESCE(?, published_at) ELSE published_at END, duration = ?, views = COALESCE(?, views)
   WHERE video_id = ?
 `);
@@ -1325,6 +1323,7 @@ export async function backfillImportedVideos(limit = 15) {
       await enrichImportedVideo.run(
         channelId,
         info.title,
+        info.uploaderTitle,
         info.description,
         info.thumbnail,
         info.publishedAt || null,
@@ -1354,6 +1353,18 @@ export async function backfillImportedVideos(limit = 15) {
           WHERE video_id = ? AND status != 'done'
         `).run(videoId);
         log.info("video.marked_private", { videoId, source: "import" });
+        continue;
+      }
+      if (isDeletedVideoError(e)) {
+        // Deleted videos never come back; retrying spends several requests each time.
+        importRetry.delete(videoId);
+        await database.prepare("UPDATE videos SET is_unavailable = 1, is_short = NULL WHERE video_id = ?").run(videoId);
+        await database.prepare(`
+          UPDATE downloads SET status = 'deleted', error = NULL, priority = 0,
+            finished_at = datetime('now')
+          WHERE video_id = ? AND status != 'done'
+        `).run(videoId);
+        log.info("video.marked_unavailable", { videoId, source: "import" });
         continue;
       }
       const attempts = (importRetry.get(videoId)?.attempts ?? 0) + 1;
@@ -1451,9 +1462,10 @@ let liveRefreshing = false;
 export const liveStatusRefreshIsRunning = () => liveRefreshing;
 
 /**
- * Check live status for all followed channels. Runs on a short interval
- * independent of the full feed refresh. Channels currently live or upcoming
- * are checked first so a stream that just started surfaces quickly.
+ * Check live status of followed channels. Runs on a short interval independent
+ * of the full feed refresh. Upstream puts most channels on a slower rotation;
+ * here only channels somebody switched live checks on for are asked about at
+ * all (see liveChecks.ts), so each of them is asked every time.
  */
 export async function refreshAllLiveStatuses(): Promise<void> {
   if (maintenanceActive()) {
@@ -1486,6 +1498,7 @@ export async function refreshAllLiveStatuses(): Promise<void> {
       WHERE c.channel_id IN (SELECT channel_id FROM user_channels WHERE followed = 1)
         AND c.external = 0
         AND c.manual_status = 'active' AND ${LIVE_CHECKED_CHANNEL}
+        AND c.channel_id NOT LIKE 'local:%'
       ORDER BY priority ASC, c.channel_id ASC
     `).all() as { channel_id: string; priority: number }[];
 

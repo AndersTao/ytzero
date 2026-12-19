@@ -4,7 +4,7 @@ import { database } from "../../database";
 import { isAllowedRemoteImageUrl } from "../../imageCachePolicy";
 import { getCachedImage } from "../../imgcache";
 import { log } from "../../logger";
-import { mediaSecret } from "../invidious/media";
+import { mediaSecret } from "../../mediaRelay/secret";
 import { presentedToken, signIn, userForAccessToken, type JellyfinUser } from "./auth";
 import { LIBRARY_ID, libraryView, queryResult, runTimeSeconds, seconds, thumbnailUrl, videoItem, type ApiVideo } from "./items";
 import { OwnApi } from "./ownApi";

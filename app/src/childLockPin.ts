@@ -1,14 +1,13 @@
 import { clearChildLockFailures, isPinLocked, registerChildLockFailure } from "./childTime";
 import { getSetting } from "./db";
+import { isChildLockEnabled } from "./adminAuthority";
 
 /** The app-wide child lock PIN: six digits, set by the primary profile. */
 export function isSixDigitPin(pin: unknown): pin is string {
   return typeof pin === "string" && /^\d{6}$/.test(pin);
 }
 
-export function isChildLockEnabled() {
-  return getSetting("child_lock_enabled") === "1" && Boolean(getSetting("child_lock_pin_hash"));
-}
+export { isChildLockEnabled };
 
 export async function verifyChildLockPin(pin: string) {
   const hash = getSetting("child_lock_pin_hash");

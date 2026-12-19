@@ -4,6 +4,7 @@ import { log } from "./logger";
 import { redactYtdlpDiagnostic } from "./downloadStrategy";
 import { DeletedVideoError, isDeletedVideoError, isPrivateVideoError, PrivateVideoError } from "./youtubeVideoAvailability";
 import type { VideoInfo } from "./youtube";
+import { recordYtdlpRun, youtubeTraffic } from "./youtubeTraffic";
 
 const METADATA_TIMEOUT_MS = 45_000;
 
@@ -34,6 +35,7 @@ export interface MetadataCookieFallbackDependencies {
 }
 
 async function runMetadataCommand(command: string[]) {
+  await youtubeTraffic.acquire();
   const proc = Bun.spawn(command, { stdout: "pipe", stderr: "pipe" });
   let timedOut = false;
   const timer = setTimeout(() => {
@@ -46,6 +48,7 @@ async function runMetadataCommand(command: string[]) {
       new Response(proc.stderr as ReadableStream<Uint8Array>).text(),
       proc.exited,
     ]);
+    recordYtdlpRun(exitCode, stderr);
     return { stdout, stderr, exitCode, timedOut };
   } finally {
     clearTimeout(timer);
@@ -104,6 +107,7 @@ export function parseYtdlpVideoInfo(videoId: string, serialized: string): VideoI
   return {
     videoId: typeof raw.id === "string" && raw.id ? raw.id : videoId,
     title: typeof raw.title === "string" ? raw.title : "",
+    uploaderTitle: typeof raw.title === "string" ? raw.title : "",
     channelId: typeof raw.channel_id === "string"
       ? raw.channel_id
       : typeof raw.uploader_id === "string" && raw.uploader_id.startsWith("UC") ? raw.uploader_id : "",
@@ -118,10 +122,10 @@ export function parseYtdlpVideoInfo(videoId: string, serialized: string): VideoI
     liveStatus: ytdlpLiveStatus(raw),
     // yt-dlp answers about the video, not about the embed. Unknown stays
     // unknown rather than being read as a refusal.
-    playableInEmbed: null,
     // yt-dlp's own word for a video kept for the channel's paying members.
     membersOnly: raw.availability === "subscriber_only",
     scheduledStart: null,
+    embeddable: null,
   };
 }
 

@@ -1,6 +1,7 @@
 import { lazy, Suspense } from "react";
 import { Check, Play } from "lucide-react";
 import { SB_CATEGORIES, type ShortsFeedMode } from "../../api";
+import { WATCH_COMMENTS_LIMITS } from "../../../../shared/watchComments";
 import { emit } from "../../events";
 import { formatAgeUnit, LANGUAGES, languageName } from "../../i18n";
 import { DEFAULT_SCREENSHOT_FILENAME_TEMPLATE } from "../../playerScreenshot";
@@ -10,12 +11,20 @@ import { WATCHED_STYLES } from "../../watchedStyle";
 import { VIDEO_CARD_ACTIONS_MODES, type VideoCardActionsMode } from "../../videoCardActionOptions";
 import { useSettingsPageController } from "../../pages/useSettingsPageController";
 import Popconfirm from "../Popconfirm";
-import { Button, ColorPicker, Divider, Inline, Input, InputGroup, SelectMenu, SettingRow, SettingsSection, Slider, Switch, Text } from "../ui";
+import { Button, ColorPicker, Divider, Inline, Input, InputGroup, MultiSelectMenu, SelectMenu, SettingRow, SettingRowSkeleton, SettingsSection, Slider, Switch, Text } from "../ui";
+import { ATMOSPHERE_THEMES, EVENT_THEMES, SEASONAL_PARTICLE_PLACEMENTS, SEASONAL_THEME_SETTINGS, SEASONAL_THEMES, type SeasonalParticlePlacement, type SeasonalTheme, type SeasonalThemeSetting } from "../../../../shared/seasonalTheme";
+import type { I18nKey } from "../../i18n";
+import { SurfaceMaterialSetting } from "./SurfaceMaterialSetting";
+import { SurfaceTintSetting } from "./SurfaceTintSetting";
+import { UiFontSetting } from "./UiFontSetting";
+import { FeedBuilderSettingsSkeleton } from "./SettingsSkeletons";
+import { AudioTrackSetting } from "./AudioTrackSetting";
 import { SidebarNavEditor, VideoCardActionEditor } from "./SettingsEditors"; import { KeyboardShortcutSettings } from "./KeyboardShortcutSettings";
 import PlaybackSpeedOptionsSetting from "./PlaybackSpeedOptionsSetting";
 import { resolvePlaybackSpeeds, serializeCustomPlaybackSpeeds } from "../../../../shared/playbackSpeeds";
 import { PROFILE_PLAYER_LANGUAGE } from "../../../../shared/playerLanguage";
 const VideoCardSwipeSetting = lazy(() => import("./VideoCardSwipeSetting").then((module) => ({ default: module.VideoCardSwipeSetting })));
+const SeasonalScheduleSettings = lazy(() => import("./SeasonalScheduleSettings").then((module) => ({ default: module.SeasonalScheduleSettings })));
 const FeedBuilderSettings = (import.meta as ImportMeta & { env: { DEV: boolean } }).env.DEV
   ? lazy(() => import("./FeedBuilderSettings").then((module) => ({ default: module.FeedBuilderSettings })))
   : null;
@@ -33,6 +42,19 @@ const FEED_MAX_AGE_UNITS: Exclude<FeedMaxAgeUnit, "off">[] = ["days", "weeks", "
 const FEED_MAX_AGE_VALUES = Array.from({ length: 30 }, (_, index) => String(index + 1));
 
 type SettingsController = ReturnType<typeof useSettingsPageController>;
+const SEASONAL_PARTICLE_LABELS: Record<SeasonalParticlePlacement, I18nKey> = {
+  screen: "seasonalParticlesScreen", background: "seasonalParticlesBackground", topbar: "seasonalParticlesTopbar", off: "seasonalParticlesOff",
+};
+
+const SEASONAL_THEME_LABELS: Record<SeasonalThemeSetting, I18nKey> = {
+  auto: "seasonalThemeAuto", off: "seasonalThemeOff",
+  christmas: "seasonalThemeChristmas", newyear: "seasonalThemeNewYear", valentines: "seasonalThemeValentines", halloween: "seasonalThemeHalloween",
+  easter: "seasonalThemeEaster", stpatricks: "seasonalThemeStPatricks", aprilfools: "seasonalThemeAprilFools", earthday: "seasonalThemeEarthDay",
+  starwars: "seasonalThemeStarWars", pride: "seasonalThemePride", childrensday: "seasonalThemeChildrensDay", party: "seasonalThemeParty",
+  winter: "seasonalThemeWinter", spring: "seasonalThemeSpring", summer: "seasonalThemeSummer", autumn: "seasonalThemeAutumn",
+  rain: "seasonalThemeRain", space: "seasonalThemeSpace", ocean: "seasonalThemeOcean", retro: "seasonalThemeRetro",
+};
+
 export function SettingsDisplayView({ controller, showToast }: { controller: SettingsController; showToast: (message: string) => void }) {
   const {
     appIconColor,
@@ -48,7 +70,12 @@ export function SettingsDisplayView({ controller, showToast }: { controller: Set
     changeShortsFeedMode,
     changeMembersOnlyVisibility,
     changeYoutubeTitleLanguage,
+    changeUiFont,
+    changeSurfaceMaterial,
+    changeSurfaceTint,
+    changeSeasonal,
     changeWatchCommentsMode,
+    changeWatchCommentsLimit,
     changeWatchedStyle,
     changeVideoCardActions, changeVideoCardActionConfig, channelPostsTab,
     changeChannelOpenSync, channelOpenSync,
@@ -66,6 +93,10 @@ export function SettingsDisplayView({ controller, showToast }: { controller: Set
     keyboardSeekSeconds,
     keepWatchedInFeed,
     savedForLaterOnMain,
+    feedDayDividers,
+    toggleFeedDayDividers,
+    scheduledProgressPlacement,
+    changeScheduledProgressPlacement,
     language,
     load,
     membersOnlyVisibility,
@@ -73,10 +104,12 @@ export function SettingsDisplayView({ controller, showToast }: { controller: Set
     persistNavConfig,
     playerCc,
     playerHl,
+    audioTrack,
     playerQuality,
     playerDefaultSource,
     playerSpeed,
     playerSpeedOptions,
+    watchAutoplayOnLoad,
     plugins,
     resetNavConfig,
     saveAppIconColor,
@@ -94,10 +127,12 @@ export function SettingsDisplayView({ controller, showToast }: { controller: Set
     setLanguage,
     setPlayerCc,
     setPlayerHl,
+    setAudioTrack,
     setPlayerQuality,
     setPlayerDefaultSource,
     setPlayerSpeed,
     setPlayerSpeedOptions,
+    setWatchAutoplayOnLoad,
     setScreenshotFilename,
     setScreenshotFormat,
     setScreenshotQuality,
@@ -121,11 +156,24 @@ export function SettingsDisplayView({ controller, showToast }: { controller: Set
     toggleTopChannels, toggleChannelPostsTab,
     toggleWatchRelated,
     watchCommentsMode,
+    watchCommentsLimit,
     watchShowRelated,
     watchedStyle,
+    uiFont,
+    surfaceMaterial,
+    surfaceTint,
+    surfaceTintStrength,
+    seasonalTheme, seasonalParticles, seasonalLogo, seasonalHidden, seasonalSchedule,
     videoCardActions, videoCardActionConfig,
     youtubeTitleLanguage,
   } = controller;
+  // Hidden themes leave the picker unless one is currently selected; a separator marks the first event and first atmosphere shown.
+  const visibleSeasonalThemes = SEASONAL_THEME_SETTINGS.filter((value) => !(SEASONAL_THEMES as readonly string[]).includes(value) || !seasonalHidden.includes(value as SeasonalTheme) || value === seasonalTheme);
+  const firstEvent = visibleSeasonalThemes.find((value) => (EVENT_THEMES as readonly string[]).includes(value));
+  const firstAtmosphere = visibleSeasonalThemes.find((value) => (ATMOSPHERE_THEMES as readonly string[]).includes(value));
+  const seasonalThemeOptions = visibleSeasonalThemes.map((value) => ({
+    value, label: t(SEASONAL_THEME_LABELS[value]), searchText: t(SEASONAL_THEME_LABELS[value]), separatorBefore: value === firstEvent || value === firstAtmosphere,
+  }));
 
   if (isCurrentTabLocked || tab !== "display") return null;
 
@@ -201,6 +249,57 @@ export function SettingsDisplayView({ controller, showToast }: { controller: Set
               onChange={changeYoutubeTitleLanguage}
             />
           </SettingRow>
+
+          <UiFontSetting value={uiFont} onChange={changeUiFont} />
+
+          <SurfaceMaterialSetting value={surfaceMaterial} onChange={changeSurfaceMaterial} />
+
+          <SurfaceTintSetting color={surfaceTint} strength={surfaceTintStrength} fallbackColor={appIconColor} onChange={changeSurfaceTint} />
+
+          <SettingRow label={t("seasonalThemeLabel")} description={t("seasonalThemeHint")}>
+            <SelectMenu
+              label={t("seasonalThemeLabel")}
+              value={seasonalTheme}
+              searchable
+              searchPlaceholder={t("seasonalThemeSearch")}
+              emptyLabel={t("seasonalThemeNoMatches")}
+              options={seasonalThemeOptions}
+              onChange={(theme) => changeSeasonal({ theme })}
+            />
+          </SettingRow>
+          <SettingRow label={t("seasonalParticlesLabel")} description={t("seasonalParticlesHint")}>
+            <SelectMenu
+              label={t("seasonalParticlesLabel")}
+              value={seasonalParticles}
+              options={SEASONAL_PARTICLE_PLACEMENTS.map((value) => ({ value, label: t(SEASONAL_PARTICLE_LABELS[value]) }))}
+              onChange={(particles) => changeSeasonal({ particles })}
+            />
+          </SettingRow>
+          <SettingRow label={t("seasonalLogoLabel")} description={t("seasonalLogoHint")}>
+            <Switch checked={seasonalLogo} onCheckedChange={(logo) => changeSeasonal({ logo })} />
+          </SettingRow>
+          <SettingRow label={t("seasonalHiddenLabel")} description={t("seasonalHiddenHint")}>
+            <MultiSelectMenu
+              label={t("seasonalHiddenLabel")}
+              values={seasonalHidden}
+              searchable
+              searchPlaceholder={t("seasonalThemeSearch")}
+              emptyLabel={t("seasonalThemeNoMatches")}
+              options={SEASONAL_THEMES.map((value) => ({
+                value, label: t(SEASONAL_THEME_LABELS[value]), searchText: t(SEASONAL_THEME_LABELS[value]), separatorBefore: value === ATMOSPHERE_THEMES[0],
+              }))}
+              summary={(selected) => selected.length === 0 ? t("seasonalHiddenNone") : selected.length === 1 ? t(SEASONAL_THEME_LABELS[selected[0]]) : t("seasonalHiddenCount", { count: selected.length })}
+              onChange={(hidden) => changeSeasonal({ hidden: SEASONAL_THEMES.filter((theme) => hidden.includes(theme)) })}
+            />
+          </SettingRow>
+          <Suspense fallback={<SettingRowSkeleton />}>
+            <SeasonalScheduleSettings
+              schedule={seasonalSchedule}
+              hidden={seasonalHidden}
+              themeLabel={(theme) => t(SEASONAL_THEME_LABELS[theme])}
+              onChange={(schedule) => changeSeasonal({ schedule })}
+            />
+          </Suspense>
 
           <div className="watched-style-setting">
             <div>
@@ -294,6 +393,23 @@ export function SettingsDisplayView({ controller, showToast }: { controller: Set
             <Switch checked={savedForLaterOnMain} onCheckedChange={toggleSavedForLaterOnMain} />
           </SettingRow>
 
+          <SettingRow label={t("feedDayDividers")} description={t("feedDayDividersHint")}>
+            <Switch checked={feedDayDividers} onCheckedChange={toggleFeedDayDividers} />
+          </SettingRow>
+
+          <SettingRow label={t("scheduledProgressPlacement")} description={t("scheduledProgressPlacementHint")}>
+            <SelectMenu
+              label={t("scheduledProgressPlacement")}
+              value={scheduledProgressPlacement}
+              onChange={changeScheduledProgressPlacement}
+              options={[
+                { value: "scheduled", label: t("scheduledProgressScheduled") },
+                { value: "continue", label: t("scheduledProgressContinue") },
+                { value: "both", label: t("scheduledProgressBoth") },
+              ]}
+            />
+          </SettingRow>
+
           <SettingRow label={t("membersOnlyVisibility")} description={t("membersOnlyVisibilityHint")}>
             <SelectMenu
               label={t("membersOnlyVisibility")}
@@ -310,7 +426,7 @@ export function SettingsDisplayView({ controller, showToast }: { controller: Set
           </SettingsSection>
           }
           {FeedBuilderSettings && displaySubTab === "feed" && canManageArea("feed") && (
-            <Suspense fallback={null}><FeedBuilderSettings showToast={showToast} /></Suspense>
+            <Suspense fallback={<FeedBuilderSettingsSkeleton />}><FeedBuilderSettings showToast={showToast} /></Suspense>
           )}
           {displaySubTab === "playback" && canManageArea("playback") && <SettingsSection title={t("displayPlayback")} className="settings-display-group">
           <SettingRow label={t("videoCardActionsLabel")} description={t("videoCardActionsHint")}>
@@ -336,7 +452,7 @@ export function SettingsDisplayView({ controller, showToast }: { controller: Set
           <SettingRow label={t("itemOrder")} description={t("itemOrderHint")} align="start" className="video-card-action-setting">
             <VideoCardActionEditor value={videoCardActionConfig} mode={videoCardActions} onChange={changeVideoCardActionConfig} />
           </SettingRow>
-          <Suspense fallback={<SettingRow label={t("videoCardSwipeLabel")}><span /></SettingRow>}><VideoCardSwipeSetting showToast={showToast} /></Suspense>
+          <Suspense fallback={<SettingRowSkeleton align="start" control="segmented" />}><VideoCardSwipeSetting showToast={showToast} /></Suspense>
           <SettingRow label={t("watchShowRelated")} description={t("watchShowRelatedHint")}>
             <Switch checked={watchShowRelated} onCheckedChange={() => toggleWatchRelated()} />
           </SettingRow>
@@ -353,6 +469,17 @@ export function SettingsDisplayView({ controller, showToast }: { controller: Set
               onChange={changeWatchCommentsMode}
             />
           </SettingRow>
+
+          {watchCommentsMode !== "disabled" && (
+            <SettingRow label={t("watchCommentsLimit")} description={t("watchCommentsLimitHint")}>
+              <SelectMenu
+                label={t("watchCommentsLimit")}
+                value={String(watchCommentsLimit)}
+                options={WATCH_COMMENTS_LIMITS.map((limit) => ({ value: String(limit), label: String(limit) }))}
+                onChange={(value) => void changeWatchCommentsLimit(Number(value))}
+              />
+            </SettingRow>
+          )}
 
           <SettingRow label={t("feedAutoplay")} description={t("feedAutoplayHint")}>
             <Switch checked={feedAutoplayEnabled} onCheckedChange={() => toggleFeedAutoplay()} />
@@ -395,6 +522,12 @@ export function SettingsDisplayView({ controller, showToast }: { controller: Set
               }}
             />
           </SettingRow>
+          <SettingRow label={t("watchAutoplayOnLoad")} description={t("watchAutoplayOnLoadHint")}>
+            <Switch checked={watchAutoplayOnLoad} onCheckedChange={(checked) => {
+              setWatchAutoplayOnLoad(checked);
+              void savePlayer({ watch_autoplay_on_load: checked ? "1" : "0" });
+            }} />
+          </SettingRow>
           <SettingRow label={t("quality")} description={t("qualityHint")}>
             <SelectMenu
               label={t("quality")}
@@ -406,6 +539,7 @@ export function SettingsDisplayView({ controller, showToast }: { controller: Set
               }}
             />
           </SettingRow>
+          <AudioTrackSetting value={audioTrack} language={language} onChange={(next) => { setAudioTrack(next); void savePlayer({ audio_track: next }); }} />
 
           <SettingRow label={t("playbackSpeed")} description={t("playbackSpeedHint")}>
             <SelectMenu
@@ -477,9 +611,9 @@ export function SettingsDisplayView({ controller, showToast }: { controller: Set
               label={t("playerLanguage")}
               value={playerHl}
               options={[
-                // Follows the interface language, the way the titles above do.
                 { value: PROFILE_PLAYER_LANGUAGE, label: t("videoTitleLanguageProfile", { language: languageName(language) }) },
-                { value: "pl", label: "polski" }, { value: "en", label: "English" }, { value: "de", label: "Deutsch" }, { value: "es", label: "español" }, { value: "fr", label: "français" }, { value: "uk", label: "українська" }, { value: "ja", label: "日本語" },
+                ...LANGUAGES.map((code) => ({ value: code, label: languageName(code) })),
+                { value: "uk", label: "українська" },
               ]}
               onChange={(next) => {
                 setPlayerHl(next);

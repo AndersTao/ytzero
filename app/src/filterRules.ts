@@ -1,4 +1,5 @@
 import { database } from "./database";
+import { ruleMatchesText, yieldDuringScan } from "./rulePatterns";
 
 interface FilterRule {
   id: number;
@@ -8,22 +9,6 @@ interface FilterRule {
   action: "reject" | "whitelist";
   channel_id: string | null;
   user_id: number | null;
-}
-
-function matches(rule: FilterRule, title: string, description: string): boolean {
-  const haystacks: string[] = [];
-  if (rule.field === "title" || rule.field === "both") haystacks.push(title);
-  if (rule.field === "description" || rule.field === "both") haystacks.push(description);
-  if (rule.match_type === "regex") {
-    try {
-      const re = new RegExp(rule.pattern, "i");
-      return haystacks.some((h) => re.test(h));
-    } catch {
-      return false;
-    }
-  }
-  const needle = rule.pattern.toLowerCase();
-  return haystacks.some((h) => h.toLowerCase().includes(needle));
 }
 
 // Archive for one profile, but only if the video is still in their inbox.
@@ -51,7 +36,10 @@ export async function applyFilterRules(videoId: string, channelId: string, title
   }
   for (const [userId, userRules] of byUser) {
     for (const rule of userRules) {
-      const hit = matches(rule, title, description);
+      const hit = ruleMatchesText(rule, title, description);
+      // A stored regex that cannot be evaluated decides nothing: it neither
+      // rejects nor counts as a whitelist miss.
+      if (hit === null) continue;
       if ((rule.action === "reject" && hit) || (rule.action === "whitelist" && !hit)) {
         await archiveForUser.run(userId, videoId);
         break;
@@ -77,8 +65,10 @@ export async function applyFilterRuleToAll(ruleId: number): Promise<number> {
   ).all(...args) as { video_id: string; channel_id: string; title: string; description: string }[];
 
   let count = 0;
-  for (const v of videos) {
-    const hit = matches(rule, v.title, v.description);
+  for (const [index, v] of videos.entries()) {
+    await yieldDuringScan(index);
+    const hit = ruleMatchesText(rule, v.title, v.description);
+    if (hit === null) break;
     const shouldArchive = rule.action === "reject" ? hit : !hit;
     if (shouldArchive) {
       await archiveForUser.run(rule.user_id, v.video_id);
@@ -101,9 +91,9 @@ export async function applyFilterRuleToAll(ruleId: number): Promise<number> {
  * title can still keep a video out of a feed, but it never takes away one a
  * whitelist let in, and nothing the profile already sorted is touched.
  */
-type VideoWords = { channel_id: string; title: string; title_original: string | null; description: string };
+type VideoWords = { channel_id: string; title: string; uploader_title: string | null; description: string };
 
-const wordsOf = database.prepare("SELECT channel_id, title, title_original, description FROM videos WHERE video_id = ?");
+const wordsOf = database.prepare("SELECT channel_id, title, COALESCE(uploader_title, title_original) AS uploader_title, description FROM videos WHERE video_id = ?");
 
 async function videoWords(videoId: string): Promise<VideoWords | null> {
   return ((await wordsOf.get(videoId)) as VideoWords | null) ?? null;
@@ -111,7 +101,7 @@ async function videoWords(videoId: string): Promise<VideoWords | null> {
 
 // An uploader's title filled in with what was shown all along is no new word.
 function sameWords(a: VideoWords, b: VideoWords): boolean {
-  return a.title === b.title && (a.title_original || a.title) === (b.title_original || b.title) && a.description === b.description;
+  return a.title === b.title && (a.uploader_title || a.title) === (b.uploader_title || b.title) && a.description === b.description;
 }
 
 /** The reject rules again, on the words a video has now: the shown title and the uploader's own. */
@@ -121,13 +111,13 @@ export async function refilterVideo(videoId: string): Promise<void> {
   const rules = await database
     .prepare("SELECT * FROM filter_rules WHERE action = 'reject' AND user_id IS NOT NULL AND (channel_id IS NULL OR channel_id = ?)")
     .all(words.channel_id) as FilterRule[];
-  const titles = [words.title, words.title_original ?? ""].filter((title, k, all) => title && all.indexOf(title) === k);
+  const titles = [words.title, words.uploader_title ?? ""].filter((title, k, all) => title && all.indexOf(title) === k);
   if (!titles.length) titles.push(""); // a description rule still has something to look at
   const archived = new Set<number>();
   for (const rule of rules) {
     const userId = rule.user_id as number;
     if (archived.has(userId)) continue;
-    if (titles.some((title) => matches(rule, title, words.description))) {
+    if (titles.some((title) => ruleMatchesText(rule, title, words.description) === true)) {
       await archiveForUser.run(userId, videoId);
       archived.add(userId);
     }

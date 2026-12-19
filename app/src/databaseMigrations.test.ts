@@ -26,15 +26,19 @@ describe("cross-database schema migrations", () => {
     await database.exec("CREATE TABLE user_playlist_videos (playlist_id INTEGER, video_id TEXT, added_at TEXT)");
     await database.exec("CREATE TABLE user_playlists (id INTEGER PRIMARY KEY)");
     await database.exec("CREATE TABLE user_followed_playlists (user_id INTEGER, playlist_id TEXT, PRIMARY KEY (user_id, playlist_id))");
-    await database.exec("CREATE TABLE videos (video_id TEXT PRIMARY KEY)");
+    await database.exec("CREATE TABLE videos (video_id TEXT PRIMARY KEY, channel_id TEXT, published_at TEXT, live_status TEXT)");
     await database.exec("CREATE TABLE downloads (video_id TEXT PRIMARY KEY)");
+    await database.exec("CREATE TABLE download_rules (id INTEGER PRIMARY KEY)");
+    await database.exec("CREATE TABLE video_tags (video_id TEXT, tag_id INTEGER)");
+    await database.exec("CREATE TABLE channel_tags (channel_id TEXT, tag_id INTEGER)");
     await database.exec("INSERT INTO user_playlist_videos VALUES (1, 'later', '2026-01-02'), (1, 'earlier', '2026-01-01')");
     // A profile's one client token from before tokens had names.
     await database.exec("CREATE TABLE invidious_tokens (user_id INTEGER NOT NULL PRIMARY KEY, token_hash TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), last_used_at TEXT)");
     await database.exec("INSERT INTO invidious_tokens (user_id, token_hash, created_at) VALUES (1, 'abc123', '2026-11-23 17:55:19')");
 
-    expect(await applyDatabaseMigrations(database)).toBe(215);
-    expect(await applyDatabaseMigrations(database)).toBe(215);
+    const latestVersion = DATABASE_MIGRATIONS.at(-1)!.version;
+    expect(await applyDatabaseMigrations(database)).toBe(latestVersion);
+    expect(await applyDatabaseMigrations(database)).toBe(latestVersion);
     // It carries over unnamed, so the apps using it stay signed in.
     expect(await database.prepare("SELECT user_id, name, token_hash, created_at FROM client_tokens").all()).toEqual([
       { user_id: 1, name: "", token_hash: "abc123", created_at: "2026-11-23 17:55:19" },
@@ -53,6 +57,8 @@ describe("cross-database schema migrations", () => {
     expect(catalogColumns.some((column) => column.name === "short_check_attempts")).toBe(true);
     expect(catalogColumns.some((column) => column.name === "short_check_attempted_at")).toBe(true);
     expect(catalogColumns.some((column) => column.name === "short_check_next_attempt_at")).toBe(true);
+    expect(catalogColumns.some((column) => column.name === "embeddable")).toBe(true);
+    expect(catalogColumns.some((column) => column.name === "uploader_title")).toBe(true);
     const downloadColumns = await database.prepare('PRAGMA table_info("downloads")').all<{ name: string }>();
     expect(downloadColumns.some((column) => column.name === "progress_percent")).toBe(true);
     expect(downloadColumns.some((column) => column.name === "progress_total_bytes")).toBe(true);
@@ -60,6 +66,8 @@ describe("cross-database schema migrations", () => {
     expect(downloadColumns.some((column) => column.name === "worker_id")).toBe(true);
     expect(downloadColumns.some((column) => column.name === "worker_heartbeat_at_ms")).toBe(true);
     expect(downloadColumns.some((column) => column.name === "requested_quality")).toBe(true);
+    const ruleColumns = await database.prepare('PRAGMA table_info("download_rules")').all<{ name: string }>();
+    expect(ruleColumns.some((column) => column.name === "max_duration_seconds")).toBe(true);
     const playlistColumns = await database.prepare('PRAGMA table_info("user_playlists")').all<{ name: string }>();
     expect(playlistColumns.some((column) => column.name === "offline_policy")).toBe(true);
     expect(playlistColumns.some((column) => column.name === "download_quality")).toBe(true);
@@ -103,6 +111,10 @@ describe("cross-database schema migrations", () => {
         .toEqual({ count: 1 });
     }
     expect(await database.prepare("SELECT enabled FROM public_share_policy WHERE singleton=1").get<{ enabled: number }>()).toEqual({ enabled: 0 });
+    for (const table of ["local_channels", "local_videos"]) {
+      expect(await database.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name=?").get<{ count: number }>(table))
+        .toEqual({ count: 1 });
+    }
     const permissionGroupColumns = await database.prepare('PRAGMA table_info("permission_groups")').all<{ name: string }>();
     expect(permissionGroupColumns.some((column) => column.name === "sort_order")).toBe(true);
     await database.close();
@@ -110,10 +122,15 @@ describe("cross-database schema migrations", () => {
 
   test("repairs cluster download columns when an earlier migration 105 was already recorded", async () => {
     const database = new AsyncDatabaseClient("sqlite", ":memory:");
+    await database.exec("CREATE TABLE users (id INTEGER PRIMARY KEY)");
     await database.exec("CREATE TABLE downloads (video_id TEXT PRIMARY KEY)");
+    await database.exec("CREATE TABLE videos (video_id TEXT PRIMARY KEY, channel_id TEXT, published_at TEXT, live_status TEXT, is_private INTEGER NOT NULL DEFAULT 0, is_unavailable INTEGER NOT NULL DEFAULT 0)");
     await database.exec("CREATE TABLE user_playlists (id INTEGER PRIMARY KEY)");
     await database.exec("CREATE TABLE user_followed_playlists (user_id INTEGER, playlist_id TEXT, PRIMARY KEY (user_id, playlist_id))");
     await database.exec("CREATE TABLE tube_archivist_watch_outbox (video_id TEXT PRIMARY KEY)");
+    await database.exec("CREATE TABLE download_rules (id INTEGER PRIMARY KEY)");
+    await database.exec("CREATE TABLE video_tags (video_id TEXT, tag_id INTEGER)");
+    await database.exec("CREATE TABLE channel_tags (channel_id TEXT, tag_id INTEGER)");
     await database.exec("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)");
     // The fork's own migrations (201+) touch tables this minimal schema does not create.
     for (const migration of DATABASE_MIGRATIONS.filter((item) => item.version < 108 || item.version > 200)) {
@@ -121,7 +138,7 @@ describe("cross-database schema migrations", () => {
         .run(migration.version, migration.name, "2026-09-03T00:00:00.000Z");
     }
 
-    expect(await applyDatabaseMigrations(database)).toBe(215);
+    expect(await applyDatabaseMigrations(database)).toBe(DATABASE_MIGRATIONS.at(-1)!.version);
     const columns = await database.prepare('PRAGMA table_info("downloads")').all<{ name: string }>();
     for (const name of ["progress_percent", "progress_total_bytes", "progress_speed", "worker_id", "worker_heartbeat_at_ms"]) {
       expect(columns.some((column) => column.name === name)).toBe(true);

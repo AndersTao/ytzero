@@ -1,7 +1,11 @@
-import { useLocation } from "react-router-dom";
+import { useCallback, useMemo } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+import { type Video } from "../api";
+import { normalizeScheduledProgressPlacement } from "../../../shared/scheduledProgressPlacement";
 import AppRoutes from "../AppRoutes";
 import ChildLockScreen from "../components/ChildLockScreen";
 import ChildNowWatching from "../components/ChildNowWatching";
+import SecurityUpdateBanner from "../components/SecurityUpdateBanner";
 import { Toast } from "../components/ui";
 import { DeArrowProvider } from "../dearrow";
 import { ENHANCE_CONFIGURATION_ELEMENT_ID, serializeEnhanceConfiguration } from "../enhanceBridge";
@@ -17,8 +21,12 @@ import { useNavigationActivity } from "./useNavigationActivity";
 import { usePluginRoutes } from "./usePluginRoutes";
 import { useProfileSession } from "./useProfileSession";
 import { useSidebarVisibility } from "./sidebarVisibility";
+import { useRemoteNavigationBindings } from "./RemoteNavigation";
+import { resolveShortcutBindings } from "../keyboardShortcuts";
 import { useI18n } from "../i18n";
 import { normalizeChannelOpenSyncMode } from "../../../shared/channelSyncModes";
+import { createWatchRoutePreview } from "../pages/watchRuntime";
+import { SeasonalBackdrop } from "../seasonal/SeasonalEffects";
 import "../AppShell.css";
 
 export default function AppShell({ isAdmin }: { isAdmin: boolean }) {
@@ -31,6 +39,7 @@ export default function AppShell({ isAdmin }: { isAdmin: boolean }) {
   const { showToast, toast } = useAppToast();
 
   useSidebarVisibility(location.pathname);
+  useRemoteNavigationBindings(useMemo(() => resolveShortcutBindings(preferences.appSettings?.keyboard_shortcuts), [preferences.appSettings?.keyboard_shortcuts]));
 
   const play = usePlayVideo();
 
@@ -79,14 +88,18 @@ export default function AppShell({ isAdmin }: { isAdmin: boolean }) {
               liveCount={activity.liveCount}
               navItems={navItems}
               newCompletedDownloads={activity.newCompletedDownloads}
+              onPlay={play}
             />
-            <main className="main">
+            <main className="main" data-remote-start>
               <div className="content">
+                {isAdmin && location.pathname === "/" && <SecurityUpdateBanner />}
                 <AppRoutes appIconColor={preferences.appIconColor} childStatus={profile.childStatus}
                   channelOpenSync={normalizeChannelOpenSyncMode(preferences.appSettings?.channel_open_sync)}
                   enabledPluginRoutes={plugins.enabledPluginRoutes}
                   feedSort={preferences.feedSort}
                   keepWatchedInFeed={preferences.appSettings?.keep_watched_in_feed === "1"}
+                  feedDayDividers={preferences.appSettings?.feed_day_dividers === "1"}
+                  scheduledProgressPlacement={normalizeScheduledProgressPlacement(preferences.appSettings?.scheduled_progress_placement)}
                   isAdmin={isAdmin}
                   onPlay={play}
                   profilePermissions={preferences.profilePermissions}
@@ -97,6 +110,7 @@ export default function AppShell({ isAdmin }: { isAdmin: boolean }) {
               </div>
             </main>
           </div>
+          <SeasonalBackdrop />
           {toast && <Toast message={toast.message} variant={toast.variant} />}
           {preferences.appSettings && preferences.appSettings.child_watching_monitor_enabled !== "0" && <ChildNowWatching />}
           {profile.childStatus?.locked && <ChildLockScreen status={profile.childStatus} />}

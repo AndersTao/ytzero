@@ -1,20 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, NavLink } from "react-router-dom";
-import { Plus } from "lucide-react";
+import { Headphones, Play, Plus } from "lucide-react";
 import { api, type UserPlaylist } from "../api";
+import { rememberProfileAudioMode } from "../audioModePreference";
 import { subscribe } from "../events";
 import { useI18n } from "../i18n";
+import { sidebarPlaylistPlay } from "../playlistPlayback";
+import type { PlayVideo } from "../playbackQueue";
+import { rememberedProfileId } from "../profilePreference";
 import { PlaylistIcon } from "../components/PlaylistIcon";
-import { Input } from "../components/ui";
+import { IconButton, Input, LocalToast } from "../components/ui";
 import { filterPlaylistsByName } from "../playlistSearch";
-import SidebarPlaylistPlay from "./SidebarPlaylistPlay";
 import "./SidebarPlaylists.css";
 
-export default function SidebarPlaylists() {
+export default function SidebarPlaylists({ onPlay }: { onPlay: PlayVideo }) {
   const { t } = useI18n();
   const [playlists, setPlaylists] = useState<UserPlaylist[]>([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
+  const [startingId, setStartingId] = useState<number | null>(null);
+  const [playError, setPlayError] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
   const [shadowTop, setShadowTop] = useState(false);
   const [shadowBottom, setShadowBottom] = useState(false);
@@ -49,6 +54,24 @@ export default function SidebarPlaylists() {
       resizeObserver.disconnect();
     };
   }, [filteredPlaylists, loading, updateShadows]);
+
+  const startPlaylist = async (playlist: UserPlaylist, audioOnly: boolean) => {
+    if (startingId !== null) return;
+    setStartingId(playlist.id);
+    setPlayError(false);
+    try {
+      // Only fetch when pressed; the sidebar's list endpoint contains counts, not videos.
+      const { videos } = await api.userPlaylist(playlist.id, "playlist-order");
+      const play = sidebarPlaylistPlay(playlist, videos, audioOnly);
+      if (!play) return;
+      rememberProfileAudioMode(rememberedProfileId(), audioOnly);
+      onPlay(play.video, play.queue, play.options);
+    } catch {
+      setPlayError(true);
+    } finally {
+      setStartingId(null);
+    }
+  };
 
   return (
     <div className="sidebar-playlists">
@@ -88,13 +111,17 @@ export default function SidebarPlaylists() {
               <NavLink to={`/playlists/${playlist.id}`} className={({ isActive }) => `sidebar-playlist-item${isActive ? " active" : ""}`}>
                 <span className="sidebar-playlist-icon"><PlaylistIcon icon={playlist.icon} /></span>
                 <span className="sidebar-sub-name">{playlist.name}</span>
-                <span className="sidebar-playlist-count">{playlist.video_count}</span>
               </NavLink>
-              {playlist.video_count > 0 && <SidebarPlaylistPlay playlist={playlist} />}
+              <span className="sidebar-playlist-count">{playlist.video_count}</span>
+              {playlist.video_count > 0 && <span className="sidebar-playlist-actions">
+                <IconButton size="sm" variant="ghost" label={`${t("playlistPlayAll")}: ${playlist.name}`} icon={<Play />} disabled={startingId !== null} onClick={() => void startPlaylist(playlist, false)} />
+                <IconButton size="sm" variant="ghost" label={`${t("playlistPlayAllAudioOnly")}: ${playlist.name}`} icon={<Headphones />} disabled={startingId !== null} onClick={() => void startPlaylist(playlist, true)} />
+              </span>}
             </div>
           ))}
         </div>
       </div>
+      {playError && <LocalToast variant="danger">{t("error")}</LocalToast>}
     </div>
   );
 }

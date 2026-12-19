@@ -208,6 +208,7 @@ try { db.exec("ALTER TABLE downloads ADD COLUMN requested_quality TEXT CHECK (re
 try { db.exec("ALTER TABLE downloads ADD COLUMN automation_rule_id INTEGER"); } catch {}
 try { db.exec("ALTER TABLE downloads ADD COLUMN requested_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL"); } catch {}
 try { db.exec("ALTER TABLE download_rules ADD COLUMN user_id INTEGER REFERENCES users(id) ON DELETE CASCADE"); } catch {}
+try { db.exec("ALTER TABLE download_rules ADD COLUMN max_duration_seconds INTEGER NOT NULL DEFAULT 0"); } catch {}
 try { db.exec("ALTER TABLE videos ADD COLUMN chapters_fetched_at TEXT"); } catch {}
 try { db.exec("ALTER TABLE videos ADD COLUMN creators_fetched_at TEXT"); } catch {}
 try { db.exec("ALTER TABLE video_creators ADD COLUMN handle TEXT NOT NULL DEFAULT ''"); } catch {}
@@ -231,6 +232,9 @@ export const SETTING_DEFAULTS: Record<string, string> = {
   // Keeping the legacy 0/1 values makes existing databases and backups retain
   // their exact behaviour without a data migration.
   show_shorts: "0",
+  // Which audio plays, streams and is downloaded when a video has dubbed tracks:
+  // the dub in the profile language, or the video's original audio.
+  audio_track: "dubbed",
   // The player follows the profile language too: on a dubbed video the embed's
   // `hl` picks the audio track and the captions, not only the controls.
   player_hl: "profile",
@@ -247,6 +251,9 @@ export const SETTING_DEFAULTS: Record<string, string> = {
   player_speed: "1",
   // Portable per-profile additions shown in every playback-speed selector.
   player_speed_options: "[]",
+  // Portable per-profile preference; browsers may still block autoplay.
+  // On by default: the watch page autoplayed before this became optional.
+  watch_autoplay_on_load: "1",
   keyboard_seek_seconds: "5", keyboard_shortcuts: '{"version":1,"bindings":{}}',
   // Browser-extension integration for enhancing the embedded YouTube iframe.
   // These are portable presentation preferences and contain no instance secrets.
@@ -288,6 +295,10 @@ export const SETTING_DEFAULTS: Record<string, string> = {
   // The "Saved for later" row on Main. Off leaves it to the playlist alone;
   // saving keeps working either way.
   main_show_saved_for_later: "1",
+  // Day labels (today, yesterday, weekdays, earlier) between feed rows.
+  feed_day_dividers: "1",
+  // Where a started scheduled video is listed: scheduled | continue | both.
+  scheduled_progress_placement: "scheduled",
   hide_live_from_feed: "0",
   // "More like this" on the watch page. Off keeps a session strictly to what the
   // viewer chose to open, with no suggested next thing.
@@ -295,6 +306,8 @@ export const SETTING_DEFAULTS: Record<string, string> = {
   // Comments are fetched on demand through yt-dlp. The per-profile mode can
   // hide them, load on scroll, or start loading when the watch page opens.
   watch_show_comments: "disabled",
+  // Comments fetched on the first load, replies included; "Load more" asks for more.
+  watch_comments_limit: "100",
   // Opt-in channel Posts UI; fetched payloads are transient and never persisted.
   channel_posts_tab: "0",
   // What opening a channel page does on its own: nothing, a quick pass over the
@@ -303,6 +316,19 @@ export const SETTING_DEFAULTS: Record<string, string> = {
   hide_members_only_from_feed: "0",
   hide_members_only_on_channel: "0",
   watched_style: "dimmed",
+  // Interface font family name; empty keeps the built-in stack. Per-profile display preference.
+  ui_font: "",
+  // Card material (default, crystal, frost, dew, silk, smoke, ember, nacre, onyx, brushed). Per-profile display preference.
+  surface_material: "default",
+  // Light colour wash on cards: "" (off) or #rrggbb, and its strength in percent (2-40). Per-profile display preference.
+  surface_tint: "",
+  surface_tint_strength: "12",
+  // Seasonal theme: "auto" (the theme whose date window is today), "off", or a fixed theme. Per-profile display preference.
+  seasonal_theme: "auto",
+  seasonal_particles: "background", // screen | background | topbar | off
+  seasonal_logo: "1", // restyle the logo mark during a theme
+  seasonal_theme_schedule: "{}", // JSON object themeId -> {from,to} | {before,after} | null; {} = built-in windows
+  seasonal_theme_hidden: "[]", // JSON array of theme ids the profile never wants automatically
   sidebar_nav: "",
   sponsorblock_enabled: "0",
   sponsorblock_categories: '["sponsor"]',

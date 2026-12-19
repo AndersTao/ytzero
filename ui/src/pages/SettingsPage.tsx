@@ -4,7 +4,7 @@ import { useSettingsPageController } from "./useSettingsPageController";
 import { SettingsDisplayView } from "../components/settings/SettingsDisplayView";
 import { createPortal } from "react-dom";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { AlertTriangle, ArchiveRestore, ArrowRight, BellRing, Check, CheckCircle2, ChevronDown, ChevronUp, Clock, Download, ExternalLink, Eye, EyeOff, FileText, Filter, FolderUp, GripVertical, Info, LoaderCircle, Pencil, Play, Plug, Plus, RefreshCw, RotateCcw, Search, ShieldCheck, SlidersHorizontal, Sparkles, Trash2, Tv, UserMinus, UserPlus, UsersRound, Wrench, X, Zap } from "lucide-react";
+import { AlertTriangle, ArchiveRestore, ArrowRight, BellRing, Check, CheckCircle2, ChevronDown, ChevronUp, Clock, Download, ExternalLink, Eye, EyeOff, FileText, Filter, FolderUp, GripVertical, Info, LoaderCircle, Pencil, Play, Plug, Plus, RefreshCw, RotateCcw, Search, ShieldAlert, ShieldCheck, SlidersHorizontal, Sparkles, Trash2, Tv, UserMinus, UserPlus, UsersRound, Wrench, X, Zap } from "lucide-react";
 import { api, type AppChangelog, type AppLogs, type AppLogStreamEvent, type AppVersion, type AuthMethod, type Channel, type ChildLockStatus, type FilterRule, type MembersOnlyVisibility, type PluginManifest, type PluginSettingsResponse, type Profile, type ProfilePermissionArea, type ProfilePermissions, type Rule, type Tag, type UpdateCheck, type UserPlaylist, type UserPlaylistRule, type Video, SB_CATEGORIES } from "../api";
 import { NAV_ITEMS, normalizeNav, parseNavConfig, type NavConfigEntry } from "../nav";
 import { img } from "../img";
@@ -14,7 +14,6 @@ import TagPickerMenu from "../components/TagPickerMenu";
 import ChannelSearchPicker from "../components/ChannelSearchPicker";
 import Tooltip from "../components/Tooltip";
 import { PlaylistIconPicker } from "../components/PlaylistIcon";
-import { TableSkeleton } from "../components/LoadingState";
 import Popconfirm from "../components/Popconfirm";
 import { emit } from "../events";
 import { formatAgeUnit, LANGUAGES, languageName, useI18n, type I18nKey } from "../i18n";
@@ -22,28 +21,46 @@ import { useDocumentTitle } from "../useDocumentTitle";
 import { applyWatchedStyle, parseWatchedStyle, WATCHED_STYLES, type WatchedStyle } from "../watchedStyle";
 import { VideoThumbnail, watchProgress } from "../components/VideoThumbnail";
 import { applyVideoCardSize, parseVideoCardSize, persistVideoCardSize, VIDEO_CARD_SIZE_MAX, VIDEO_CARD_SIZE_MIN } from "../videoCardSize";
-import { Alert, Badge, Button, ButtonAnchor, ButtonLink, Chip, ColorPicker, Dialog, Divider, EmptyState, Field, FormActions, IconButton, Inline, Input, InputGroup, PageHeader, Popover, RevealList, SectionHeader, SelectMenu, SettingRow, SettingsNav, SettingsSection, Slider, Switch, Text, type SettingsNavGroup } from "../components/ui";
+import { Alert, Badge, Button, ButtonAnchor, ButtonLink, Chip, ColorPicker, Dialog, Divider, EmptyState, Field, FormActions, IconButton, Inline, Input, InputGroup, PageHeader, Popover, RevealList, SectionHeader, SelectMenu, SettingRow, SettingsNav, SettingsSection, SettingsSkeletonBar, Slider, Switch, Text, type SettingsNavGroup } from "../components/ui";
 import { DEFAULT_SCREENSHOT_FILENAME_TEMPLATE, parsePlayerScreenshotFormat, type PlayerScreenshotFormat } from "../playerScreenshot";
 import { formatAppDate } from "../dateTime";
 import { mergeRemoteChangelog } from "../changelog";
 import DatabaseSettings from "../components/DatabaseSettings";
-import ClientAccessSettings from "../components/settings/ClientAccessSettings";
 import { FollowedPlaylistSettingsList } from "../components/settings/FollowedPlaylistSettingsList";
 import { PlaylistSettingsList } from "../components/settings/PlaylistSettingsList";
 import { scheduleSettingWrite } from "../settingsWriteQueue";
 import ProfilesSettings, { ProfilePasswordSettings } from "../components/settings/ProfileSettings";
-import { ChannelOwnership, FilterRuleGroups, PluginMultiselect, RuleRow, SidebarNavEditor, TagRow } from "../components/settings/SettingsEditors";
-import { ChangelogNote, LogLine, SettingsLoadingState } from "../components/settings/SettingsSupport";
+import { ChannelOwnership, FilterRuleGroups, PlaylistSettingsListSkeleton, PluginMultiselect, RuleRow, SidebarNavEditor, TagRow } from "../components/settings/SettingsEditors";
+import { LogLine, SettingsLoadingState } from "../components/settings/SettingsSupport";
+import {
+  AuthSettingsSkeleton,
+  ChangelogReleasesSkeleton,
+  ChannelListSkeleton,
+  ExternalGroupsSkeleton,
+  FollowedPlaylistListSkeleton,
+  FilterRuleGroupsSkeleton,
+  InvidiousClientSettingsSkeleton,
+  LogViewerSkeleton,
+  NotificationSettingsSkeleton,
+  PluginListSkeleton,
+  RuleListSkeleton,
+  SettingsPanelSkeleton,
+  TagListSkeleton,
+  TubeArchivistSettingsSkeleton,
+} from "../components/settings/SettingsSkeletons";
 import { SettingsSearch } from "../components/settings/SettingsSearch";
 import ChannelSettingsDialog, { hasCustomChannelSettings } from "../components/settings/ChannelSettingsDialog";
 import { filterPlaylistsByName } from "../playlistSearch";
 import { ClusterSettings } from "../components/settings/ClusterSettings";
 import PublicSharingSettings from "../components/settings/PublicSharingSettings";
+// The Markdown renderer loads only with the changelog, keeping it out of the settings route budget.
+const ReleaseNotes = lazy(() => import("../components/settings/ReleaseNotes").then((module) => ({ default: module.ReleaseNotes })));
 const AuthSettings = lazy(() => import("../components/AuthSettings"));
 const TubeArchivistSettings = lazy(() => import("../components/settings/TubeArchivistSettings")
   .then((module) => ({ default: module.TubeArchivistSettings })));
 const NotificationSettings = lazy(() => import("../components/settings/NotificationSettings"));
-type Tab = "channels" | "tags" | "playlists" | "display" | "notifications" | "plugins" | "sharing" | "advanced" | "profiles" | "auth" | "cluster";
+const ClientAccessSettings = lazy(() => import("../components/settings/ClientAccessSettings"));
+const YouTubeTrafficSettings = lazy(() => import("../components/settings/YouTubeTrafficSettings"));
 const TIME_ZONES = (() => {
   const intl = Intl as typeof Intl & { supportedValuesOf?: (key: "timeZone") => string[] };
   const supported = intl.supportedValuesOf?.("timeZone") ?? [
@@ -52,29 +69,9 @@ const TIME_ZONES = (() => {
   ];
   return [...new Set(["UTC", ...supported])];
 })();
-// Areas unavailable to a profile are omitted entirely, not shown as dead ends.
-const SETTINGS_AREAS: { id: Tab; primaryOnly?: boolean }[] = [
-  { id: "channels" },
-  { id: "tags" },
-  { id: "playlists" },
-  { id: "display" },
-  { id: "notifications" },
-  { id: "plugins" },
-  { id: "sharing" },
-  { id: "advanced", primaryOnly: true },
-  { id: "profiles" },
-  { id: "auth", primaryOnly: true },
-  { id: "cluster", primaryOnly: true },
-];
 const DISPLAY_PERMISSION_AREAS: ProfilePermissionArea[] = ["appearance", "feed", "navigation", "playback"];
 const GITHUB_RELEASES_URL = "https://github.com/Pelski/ytzero/releases";
 const PIN_PROTECTED_PERMISSION_AREAS = new Set<ProfilePermissionArea>(["channels", "followed_playlists", "imports", ...DISPLAY_PERMISSION_AREAS, "plugins", "profiles", "public_sharing"]);
-function permissionAreaForTab(tab: Tab): ProfilePermissionArea | null {
-  if (tab === "sharing") return "public_sharing";
-  if (tab === "channels" || tab === "tags" || tab === "playlists" || tab === "plugins" || tab === "profiles") return tab;
-  if (tab === "advanced") return null;
-  return null;
-}
 // Feed age limit: "off" lives in the unit select so the whole control stays two
 // dropdowns (the value select is disabled while the limit is off).
 type FeedMaxAgeUnit = "days" | "weeks" | "months" | "years" | "off";
@@ -160,6 +157,7 @@ export default function SettingsPage({ showToast }: { showToast: (m: string) => 
     filteredChannels,
     followExternalChannel,
     followedPlaylists,
+    followedPlaylistsLoaded,
     hideLiveFromFeed,
     importFile,
     isChildProfile,
@@ -198,6 +196,7 @@ export default function SettingsPage({ showToast }: { showToast: (m: string) => 
     pluginSettings,
     pluginSettingsModalId,
     plugins,
+    pluginsLoaded,
     profilePermissions,
     removeExternal,
     removeExternalChannel,
@@ -313,7 +312,7 @@ export default function SettingsPage({ showToast }: { showToast: (m: string) => 
     <PageHeader title={t("settingsTitle")} />
     {settingsLoadError
       ? <SettingsSection><Alert variant="danger" title={t("error")}>{settingsLoadError}</Alert><FormActions><Button onClick={() => void loadSettingsState()}>{t("reload")}</Button></FormActions></SettingsSection>
-      : <SettingsLoadingState />}
+      : <SettingsLoadingState view={currentSettingsView} />}
   </>;
 
   return (
@@ -361,12 +360,6 @@ export default function SettingsPage({ showToast }: { showToast: (m: string) => 
           </div>
         </SettingsSection>
       )}
-
-      {/* A profile's own way into an app, minted by whoever the profile is —
-          not by an administrator on their behalf. It had been sitting in the
-          Profiles tab, which is the one tab a profile without administration
-          rights never sees: the people who needed it could not reach it. */}
-      {!isCurrentTabLocked && tab === "clients" && <ClientAccessSettings showToast={showToast} isPrimary={isPrimary} />}
 
       {!isCurrentTabLocked && tab === "profiles" && (
         <>
@@ -470,13 +463,15 @@ export default function SettingsPage({ showToast }: { showToast: (m: string) => 
         </>
       )}
 
-      {!isCurrentTabLocked && tab === "auth" && canManageAdministrators && <Suspense fallback={null}>
+      {!isCurrentTabLocked && tab === "auth" && canManageAdministrators && <Suspense fallback={<AuthSettingsSkeleton />}>
         <AuthSettings showToast={showToast} />
       </Suspense>}
 
-      {!isCurrentTabLocked && tab === "notifications" && <Suspense fallback={<SettingsLoadingState />}><NotificationSettings /></Suspense>}
+      {!isCurrentTabLocked && tab === "notifications" && <Suspense fallback={<NotificationSettingsSkeleton />}><NotificationSettings /></Suspense>}
 
       {!isCurrentTabLocked && tab === "sharing" && <PublicSharingSettings />}
+
+      {!isCurrentTabLocked && tab === "clients" && <Suspense fallback={<InvidiousClientSettingsSkeleton />}><ClientAccessSettings showToast={showToast} isPrimary={isPrimary} /></Suspense>}
 
       {!isCurrentTabLocked && tab === "cluster" && isPrimary && clusterAvailable && <ClusterSettings />}
 
@@ -542,7 +537,7 @@ export default function SettingsPage({ showToast }: { showToast: (m: string) => 
                 />
               </div>
               {loading && channels.length === 0 ? (
-                <TableSkeleton rows={8} columns={5} />
+                <SettingsPanelSkeleton><ChannelListSkeleton rows={8} /></SettingsPanelSkeleton>
               ) : (
                 <table className="list-table list-table--channels">
                   <tbody>
@@ -675,6 +670,7 @@ export default function SettingsPage({ showToast }: { showToast: (m: string) => 
           )}
 
           {channelSubTab === "playlists" && canManageArea("followed_playlists") && (
+            !followedPlaylistsLoaded ? <SettingsPanelSkeleton><FollowedPlaylistListSkeleton /></SettingsPanelSkeleton> :
             followedPlaylists.length === 0 ? <EmptyState title={t("noFollowedPlaylists")} description={t("noFollowedPlaylistsHint")} /> :
             <FollowedPlaylistSettingsList playlists={followedPlaylists} onChanged={loadFollowedPlaylists} />
           )}
@@ -702,7 +698,7 @@ export default function SettingsPage({ showToast }: { showToast: (m: string) => 
                 </Button>
               </div>
               {loading && filterRules.length === 0 ? (
-                <TableSkeleton rows={5} columns={3} />
+                <SettingsPanelSkeleton><FilterRuleGroupsSkeleton /></SettingsPanelSkeleton>
               ) : (
                 <FilterRuleGroups rules={filterRules} channels={channels} onSave={async (id, patch) => { await api.updateFilterRule(id, patch); load(); }} onRemove={(id) => api.removeFilterRule(id).then(load)} />
               )}
@@ -735,7 +731,7 @@ export default function SettingsPage({ showToast }: { showToast: (m: string) => 
                 </Button>
               </div>
               {loading && tags.length === 0 ? (
-                <TableSkeleton rows={6} columns={3} />
+                <SettingsPanelSkeleton><TagListSkeleton /></SettingsPanelSkeleton>
               ) : (
                 <table className="list-table">
                   <tbody>
@@ -770,7 +766,7 @@ export default function SettingsPage({ showToast }: { showToast: (m: string) => 
                 </Button>
               </div>
               {loading && rules.length === 0 ? (
-                <TableSkeleton rows={6} columns={3} />
+                <SettingsPanelSkeleton><RuleListSkeleton /></SettingsPanelSkeleton>
               ) : (
                 <table className="list-table">
                   <tbody>
@@ -824,7 +820,7 @@ export default function SettingsPage({ showToast }: { showToast: (m: string) => 
             </FormActions>
           </form>}
           {loading && playlists.length === 0 ? (
-            <TableSkeleton rows={4} columns={2} />
+            <SettingsPanelSkeleton><PlaylistSettingsListSkeleton /></SettingsPanelSkeleton>
           ) : (
             // Reordered only while the whole list is shown: a move within a
             // search result would land somewhere unseen in the full list.
@@ -844,7 +840,7 @@ export default function SettingsPage({ showToast }: { showToast: (m: string) => 
       {!isCurrentTabLocked && tab === "plugins" && (
         <SettingsSection>
           <Alert variant="info">{t("pluginSettingsHint")}</Alert>
-          <div className="plugin-settings-list">
+          {!pluginsLoaded ? <SettingsPanelSkeleton><PluginListSkeleton /></SettingsPanelSkeleton> : <div className="plugin-settings-list">
             {plugins.map((plugin) => (
               <div key={plugin.id} className="plugin-settings-row">
                 <div className="plugin-settings-main">
@@ -867,7 +863,7 @@ export default function SettingsPage({ showToast }: { showToast: (m: string) => 
                 </div>
               </div>
             ))}
-          </div>
+          </div>}
           {pluginSettingsModalId && (() => {
             const plugin = plugins.find((p) => p.id === pluginSettingsModalId);
             const config = pluginSettings[pluginSettingsModalId];
@@ -928,7 +924,7 @@ export default function SettingsPage({ showToast }: { showToast: (m: string) => 
                     </div>
                   </div>
                   <div className="plugin-modal-content">
-                    {plugin.id === "tubearchivist" && <Suspense fallback={null}>
+                    {plugin.id === "tubearchivist" && <Suspense fallback={<TubeArchivistSettingsSkeleton />}>
                       <TubeArchivistSettings canManage={isPrimary} />
                     </Suspense>}
                     <div className="plugin-modal-content-head">
@@ -1104,7 +1100,7 @@ export default function SettingsPage({ showToast }: { showToast: (m: string) => 
             )}
           </Inline>
           {loadingExternal && externalVideos.length === 0 ? (
-            <TableSkeleton />
+            <SettingsPanelSkeleton><ExternalGroupsSkeleton /></SettingsPanelSkeleton>
           ) : externalVideos.length === 0 ? (
             <EmptyState icon={<Clock />} title={t("externalEmpty")} />
           ) : (() => {
@@ -1180,6 +1176,8 @@ export default function SettingsPage({ showToast }: { showToast: (m: string) => 
             </>
           )}
 
+          {advancedSubTab === "youtube" && <Suspense fallback={null}><YouTubeTrafficSettings /></Suspense>}
+
           {advancedSubTab === "logs" && (
             <>
               <Inline justify="between" align="start" className="settings-advanced-head">
@@ -1193,7 +1191,7 @@ export default function SettingsPage({ showToast }: { showToast: (m: string) => 
             <Alert variant="info" icon={<Info />}><span>{t("logsReportHint")} <code>{logs.version} ({logs.commit})</code></span></Alert>
           )}
           {loadingLogs && !logs ? (
-            <TableSkeleton rows={8} columns={1} />
+            <SettingsPanelSkeleton><LogViewerSkeleton /></SettingsPanelSkeleton>
           ) : !logs || logs.lines.length === 0 ? (
             <EmptyState icon={<FileText />} title={t("logsEmpty")} />
           ) : (
@@ -1224,7 +1222,7 @@ export default function SettingsPage({ showToast }: { showToast: (m: string) => 
               <SectionHeader
                 className="settings-changelog-head"
                 title={t("currentVersion")}
-                description={appVersion ? <code className="settings-version-code">{appVersion.version} ({appVersion.commit})</code> : <LoaderCircle size={15} className="spin" />}
+                description={appVersion ? <code className="settings-version-code">{appVersion.version} ({appVersion.commit})</code> : <SettingsSkeletonBar className="ui-settings-skeleton__bar--text" width={120} />}
                 actions={<Button onClick={checkForUpdates} disabled={checkingUpdates}>
                   {checkingUpdates ? <LoaderCircle size={15} className="spin" /> : <RefreshCw size={15} />}
                   {checkingUpdates ? t("checkingUpdates") : t("checkForUpdates")}
@@ -1297,7 +1295,7 @@ export default function SettingsPage({ showToast }: { showToast: (m: string) => 
               <SectionHeader className="settings-changelog-list-head" title={t("changelog")} description={t("changelogHint")} variant="subtle" />
 
               {!changelog ? (
-                <TableSkeleton rows={4} columns={1} />
+                <SettingsPanelSkeleton><ChangelogReleasesSkeleton /></SettingsPanelSkeleton>
               ) : changelog.releases.length === 0 ? (
                 <EmptyState icon={<FileText />} title={t("changelogEmpty")} />
               ) : (
@@ -1316,10 +1314,10 @@ export default function SettingsPage({ showToast }: { showToast: (m: string) => 
                     return groups.map((group) => <section className="settings-release-group" key={group.key}>
                       <SectionHeader title={group.title} variant="subtle" />
                       <div className="settings-release-list">
-                        {group.releases.map((release) => <article className="settings-release" key={release.version}>
+                        {group.releases.map((release) => <article className={release.securityFix ? "settings-release settings-release--security" : "settings-release"} key={release.version}>
                           <header className="settings-release-head">
                             <div>
-                              <div className="settings-release-title"><strong>{release.name}</strong></div>
+                              <div className="settings-release-title"><strong>{release.name}</strong>{release.securityFix && <Badge variant="danger" size="sm"><ShieldAlert size={11} />{t("releaseSecurityFix")}</Badge>}</div>
                               {release.publishedAt && <span>{formatAppDate(release.publishedAt, locale, timeZone)}</span>}
                             </div>
                             <div className="settings-release-actions">
@@ -1328,9 +1326,8 @@ export default function SettingsPage({ showToast }: { showToast: (m: string) => 
                               </ButtonAnchor>
                             </div>
                           </header>
-                          {release.notes.length > 0 && (
-                            <ul>{release.notes.map((note, noteIndex) => <li key={`${release.version}-${noteIndex}`}><ChangelogNote>{note}</ChangelogNote></li>)}</ul>
-                          )}
+                          {/* Entries without a description (built from commit subjects) fall back to their note lines. */}
+                          <Suspense fallback={null}><ReleaseNotes markdown={release.body || release.notes.map((note) => `- ${note}`).join("\n")} /></Suspense>
                         </article>)}
                       </div>
                     </section>);

@@ -1,168 +1,94 @@
-YT Zero can answer the API that [Invidious](https://github.com/iv-org/invidious)
-defined, so that a client written for Invidious — [Yattee](https://github.com/yattee/yattee)
-on iPhone and Apple TV, and others that speak the same dialect — can browse and
-play this library instead of a public instance. The client sees your
-subscriptions, your channels, your playlists, and your downloads; playback and
-downloading both go through your server.
+YT Zero can answer the API that [Invidious](https://github.com/iv-org/invidious) defined, so that apps written for
+Invidious — [Yattee](https://github.com/yattee/yattee) on iPhone and Apple TV, Clipious on Android and others that
+speak the same dialect — can browse and play your library through your server. The app sees your feed, subscriptions
+and playlists, and playback goes through YT Zero rather than a public instance.
 
-The compatibility layer is **disabled by default**. It is a second front door on
-a server that is often exposed, and a door nobody opened should not exist.
+The API is **off by default**. It is a second front door on a server that is often exposed, and a door nobody opened
+should not exist.
 
-## Setup
+## Turn it on
 
-1. Set `YTZERO_INVIDIOUS_COMPAT=1` and `YTZERO_INVIDIOUS_COMPAT_AUTH=basic`, then
-   restart. The log line `invidious.compat_enabled` reports both.
-2. Each person opens **Settings → Client access** and generates a token. It is
-   shown once; generating another revokes the first. The entry is there for
-   every profile, which is the point: the credentials are the profile's own,
-   not something an administrator hands out.
-3. In the client, add an instance of type **Invidious** pointing at your server.
-   Fill its HTTP Basic Auth fields with the **profile name** as the username and
-   the **token** as the password. Signing in to an account on the same instance
-   takes exactly the same pair.
+An administrator opens **Settings → Apps & clients** and enables **Invidious API**. Alternatively set the environment
+variable `YTZERO_INVIDIOUS_COMPAT` to `1` (on) or `0` (off); when it is set, it overrides the saved choice and the
+switch becomes read-only. See [Configuration](Configuration).
 
-Restricted (child) profiles cannot generate a token: the dialect serves a
-library without the limits this server applies to one.
+## Connect an app
 
-## Several profiles
+1. Open **Settings → Apps & clients** while signed in as the profile the app should use. Restricted (child) profiles
+   cannot use the API, because it serves a library without the limits applied to them.
+2. Create a **client token**, preferably one per app or device. The token is shown **once**; YT Zero stores only a
+   hash of it, so it cannot be displayed again. Lose it and you create a new one.
+3. In the app, add an **Invidious** instance with the server address shown on that page and sign in with the profile's
+   username and the token as the password. Apps that offer HTTP Basic Auth fields accept the same pair, and so do
+   apps that send the token as `Authorization: Bearer ytz_…`.
 
-`YTZERO_INVIDIOUS_COMPAT_AUTH=basic` is what makes a household work, and it is
-worth understanding why the alternative cannot.
+Revoking a token signs out every app using it immediately. A profile can hold up to 10 tokens.
 
-A client of this dialect sends its session — the cookie it gets from signing in
-— to `/api/v1/auth/*` and to nothing else. On every other route there is nobody
-to recognise, which is why those are otherwise served for one named profile
-(`YTZERO_INVIDIOUS_COMPAT_USER`) whoever asks. Two people pointing their phones
-at such an instance get their own feed, subscriptions and playlists, and the
-same search results, the same channel pages, and the same home screen — one
-person's, for both.
+If a reverse proxy in front of YT Zero does its own Basic authentication, use the app's account sign-in form instead:
+the session cookie it returns carries the token, and YT Zero accepts it on every route. Proxy credentials that are not a
+client token are ignored by YT Zero.
 
-HTTP Basic credentials are different: a client bakes them into every request it
-makes. So the server checks them itself, against the profile name and the token
-minted for it, and every route knows whose library it is answering. Each person
-sees their own.
+### Other ways to authenticate
 
-Media links stay out of this and must: the platform player that follows them
-carries no credentials at all. They prove themselves with a signature naming
-the video and the hour it expires.
+A request is accepted when it carries a valid client token, or a session the application's own authentication already
+issued (the cookie, a paired-device session or a trusted-proxy header), or — when authentication is set to **None** —
+nothing at all, exactly like the rest of the application. Following or unfollowing a channel from an app requires a
+client token and follows the same rules as the web interface: the profile needs the **Channels** permission and, unless
+it is an administrator, the Child Lock must be off (an app cannot enter the Child Lock PIN). While a restore or database
+migration is running, follow and unfollow answer `503` with `Retry-After`.
 
-## What the client sees
+## What works
 
-The feed, subscriptions and playlists of the profile that owns the credentials,
-and following or unfollowing writes the same rows the web interface does, so
-both ways of subscribing agree.
+| Area | Behaviour |
+| --- | --- |
+| Home, trending, popular | Your own feed, as the web interface composes it, newest first. |
+| Search | YouTube search results (first page only), channels and videos. |
+| Video | Metadata from the library (a video you have not seen yet is imported first), subtitles, comments, and one stream. |
+| Channels | Channels in your library: videos, shorts, live streams and playlists. A channel the library does not know answers 404. |
+| Account | Feed, subscriptions (follow/unfollow) and your playlists. |
 
-What a client calls trending or popular is not a place: it is the newest videos
-from the channels that profile follows. Searches go out to YouTube, and to any
-other provider this instance searches.
+Playback is a single muxed MP4 per video, relayed from YouTube through your server (or served from your downloads when
+the video is downloaded): typically 360p, up to 720p when YouTube offers it as one file. A download is only handed to an
+app as H.264/AAC: one in another codec (AV1/VP9 with Opus) is converted first, the same converted copy the web
+interface uses on iPhone and iPad, and the video is relayed from YouTube until that copy is ready. Live streams, members-only,
+private and unavailable videos are not offered. Separate high-resolution tracks, DASH and HLS are not implemented.
 
-Playback and downloads are served by the instance itself, never by a YouTube
-link: a CDN address resolved with this server's cookies answers 403 to the phone
-that would follow it. Media links expire after six hours.
+Stream and subtitle URLs are **signed and expire after three hours**. A signature names the profile, the video, the
+kind of resource and the expiry, so a link cannot be edited into one for another video and needs no credentials, which
+is what a platform media player requires. Each answer is bounded, so a player that asks for "the rest of the file"
+receives a chunk and comes back for more. Clients that make one plain request (a downloader) receive the complete file.
 
-## Exposure
+The server only ever fetches YouTube for a signed-in profile, and only for ids that are valid YouTube video ids.
 
-Without `YTZERO_INVIDIOUS_COMPAT_AUTH=basic`, **these routes answer before the
-session middleware** and ask for nothing. Anyone who can reach the server can
+## Backups and secrets
 
-- read the library of the configured profile — its videos, channels, and the
-  newest uploads of everything it follows;
-- run searches, which this server forwards to YouTube;
-- open `/api/v1/videos/{id}`, which imports that video into the library **and
-  starts a yt-dlp fetch for it**.
+Client tokens, their hashes and the link-signing key are secret, machine-bound data: they are not part of a portable
+backup. After restoring on another instance, create new tokens. A copy of the `data/` directory (or the PostgreSQL
+database) keeps them. See [Backup & Updates](Backup-and-Updates).
 
-The last one is the reason to care: an unknown caller can make the server work.
-`YTZERO_INVIDIOUS_MAX_FETCHES` bounds how many of those run at once and the
-cache is capped and evicted, so the cost is bounded — but it is not zero, and
-the library is readable either way.
+## Three additions in this fork
 
-Asking clients for credentials is the answer, and the one that also makes the
-library each person's own. An instance left open should at least not be
-reachable from the internet.
-
-### Basic Auth in a reverse proxy instead
-
-If the credentials must be checked in front of the server rather than by it —
-one shared pair for the household, say — the split matters. Yattee sends Basic
-Auth on every API request. **Its player does not**: the stream URL is handed to
-the platform player with nothing attached, so Basic Auth over the whole server
-authenticates the browsing and breaks the playback.
-
-Protect the catalogue and account paths:
-
-```
-/api/v1/stats
-/api/v1/search        /api/v1/search/suggestions
-/api/v1/videos/       /api/v1/comments/
-/api/v1/channels/     /api/v1/playlists/
-/api/v1/trending      /api/v1/popular
-/api/v1/auth/         /login
-```
-
-Leave these open — each already carries its own signature:
-
-```
-/api/v1/media/        /api/v1/captions/
-/companion/           /api/v1/dm/
-```
-
-In Traefik that is a second router on the service you already have, matching
-only those paths and carrying the middleware; everything it does not match
-keeps going through the router you already have:
-
-```yaml
-labels:
-  - "traefik.http.routers.ytzero-clients.rule=Host(`ytzero.example.com`) && (PathPrefix(`/api/v1/stats`) || PathPrefix(`/api/v1/search`) || PathPrefix(`/api/v1/videos`) || PathPrefix(`/api/v1/comments`) || PathPrefix(`/api/v1/channels`) || PathPrefix(`/api/v1/playlists`) || PathPrefix(`/api/v1/trending`) || PathPrefix(`/api/v1/popular`) || PathPrefix(`/api/v1/auth`) || (Method(`POST`) && Path(`/login`)))"
-  - "traefik.http.routers.ytzero-clients.priority=100"
-  - "traefik.http.routers.ytzero-clients.service=ytzero"
-  - "traefik.http.routers.ytzero-clients.entrypoints=websecure"
-  - "traefik.http.routers.ytzero-clients.tls.certresolver=letsencrypt"
-  - "traefik.http.routers.ytzero-clients.middlewares=ytzero-clients"
-  - "traefik.http.middlewares.ytzero-clients.basicauth.users=yattee:$$apr1$$replace$$me"
-```
-
-Mirror the entrypoint, TLS resolver and service name of your existing router.
-Generate the credentials with `htpasswd -nB yattee`, and double every `$` in the
-result when it goes into a label — a Compose file reads a single one as a
-variable. In a Traefik dynamic file, leave them single. An nginx `location` with
-`auth_basic` does the same job.
-
-A proxy checking one shared pair does not tell the server who is behind it, so
-the catalogue stays the configured profile's for everyone. The two can be
-combined: the proxy decides who may knock, the server decides whose library
-answers — but then the credentials each person types must be the proxy's, and
-`YTZERO_INVIDIOUS_COMPAT_AUTH=basic` will not see the profile behind them.
-
-Check it from outside afterwards. The first must answer `401`, the second `403`
-— not `401`, which would mean the player is being challenged too:
-
-```bash
-curl -o /dev/null -w '%{http_code}\n' https://ytzero.example.com/api/v1/trending
-curl -o /dev/null -w '%{http_code}\n' https://ytzero.example.com/api/v1/media/dQw4w9WgXcQ
-```
+- **Disk cache fallback.** The progressive relay serves one stream. When YouTube
+  refuses the address it resolved (HTTP 403 on some videos), the file is fetched
+  by yt-dlp itself into a capped disk cache (`YTZERO_INVIDIOUS_CACHE_DIR`,
+  `YTZERO_INVIDIOUS_CACHE_MB`, `YTZERO_INVIDIOUS_MAX_FETCHES`) and served from
+  there with byte ranges. A video without a kept copy offers two muxed qualities;
+  the lower one is served by the cache directly, since the relay cannot honour a
+  chosen height.
+- **1080p.** Offered as separate video and audio tracks, for clients that play or
+  download the two side by side; the disk cache serves both.
+- **Dailymotion.** Search also returns Dailymotion videos, with ids prefixed `dm-`;
+  opening one answers an HLS manifest whose related playlists and segments carry
+  the same signed link.
 
 ## Jellyfin clients
 
 With `YTZERO_JELLYFIN_COMPAT=1` the instance also answers as a Jellyfin server at `<instance>/jellyfin`, enough for a Jellyfin client to add it like any other server. It is made for Rivulet on the Apple TV:
 
 1. In Rivulet, add a Jellyfin server with the address `https://<your instance>/jellyfin`.
-2. Sign in with the profile's name as the user name and the profile's client token (Settings → Clients, the same token Yattee uses) as the password.
+2. Sign in with the profile's name as the user name and a client token of the profile (Settings → Client access, like the ones Yattee uses) as the password.
 
 Main shows up as a film library called "Main", with Continue watching and Recently added on Rivulet's home screen. Videos play through the server's full-quality relay as HLS, and the position is saved as the YT Zero apps save it, so Continue watching follows you between Rivulet, the apps and the web. Marking a video played in Rivulet marks it watched here.
 
 Only what such a client needs is answered: there are no series, music, live TV, collections or Quick Connect, and the days, Reject and the other YT Zero-only features stay in YT Zero's own apps. Pictures are served without credentials, because a client's image view sends none; everything else needs the session Rivulet gets when it signs in.
 
-## Environment variables
-
-| Variable | Default | Description |
-| --- | --- | --- |
-| `YTZERO_INVIDIOUS_COMPAT` | _(unset)_ | Set to `1` to answer the Invidious API. Anything else, including unset, and none of these routes exist. |
-| `YTZERO_INVIDIOUS_COMPAT_AUTH` | `open` | Set to `basic` to require HTTP Basic credentials — a profile name and its token — on the catalogue routes, and to answer each of them for that profile. |
-| `YTZERO_INVIDIOUS_COMPAT_USER` | first administrator | Profile whose library the catalogue routes serve while `..._AUTH` is `open`. |
-| `YTZERO_INVIDIOUS_CACHE_DIR` | `invidious-cache` beside the database directory (`/data/invidious-cache` in Docker) | Where videos fetched for a client are kept. |
-| `YTZERO_INVIDIOUS_CACHE_MB` | `4096` | Cap for that directory. Past it, the least recently served file is evicted. |
-| `YTZERO_INVIDIOUS_MAX_FETCHES` | `6` | How many videos are fetched at once. Past it a request falls back to the direct path instead of starting another yt-dlp. |
-
-The cache is not the profile's downloads: nobody asked for these files to be
-kept, they are evicted freely, and a video the profile has actually downloaded
-is served from that copy instead.

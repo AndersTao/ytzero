@@ -1,3 +1,6 @@
+import { youtubeFetch } from "./youtubeFetch";
+import { mentionsDeletedVideo } from "./youtubeLocaleText";
+
 export class PrivateVideoError extends Error {
   readonly code = "PRIVATE_VIDEO";
 
@@ -71,7 +74,17 @@ const DELETED_WORDINGS = [
 
 export function isDeletedVideoError(error: unknown): boolean {
   if (error instanceof DeletedVideoError) return true;
-  return error instanceof Error && DELETED_WORDINGS.some((wording) => wording.test(error.message));
+  return error instanceof Error
+    && (mentionsDeletedVideo(error.message) || DELETED_WORDINGS.some((wording) => wording.test(error.message)));
+}
+
+/** Choose the most authoritative source's verdict: watch page, client, embed. */
+export function firstAvailabilityFailure(errors: readonly unknown[]): PrivateVideoError | DeletedVideoError | null {
+  for (const error of errors) {
+    if (isPrivateVideoError(error)) return new PrivateVideoError();
+    if (isDeletedVideoError(error)) return new DeletedVideoError();
+  }
+  return null;
 }
 
 /**
@@ -162,7 +175,7 @@ export interface VideoOEmbed {
 
 export async function fetchVideoOEmbed(
   videoId: string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: (input: string, init?: RequestInit) => Promise<Response> = youtubeFetch,
 ): Promise<VideoOEmbed> {
   const watchUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
   const response = await fetchImpl(
@@ -182,7 +195,7 @@ export async function fetchVideoOEmbed(
 
 export async function fetchVideoOEmbedAvailability(
   videoId: string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: (input: string, init?: RequestInit) => Promise<Response> = youtubeFetch,
 ): Promise<VideoOEmbedAvailability> {
   return (await fetchVideoOEmbed(videoId, fetchImpl)).availability;
 }

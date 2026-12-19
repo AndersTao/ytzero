@@ -20,7 +20,8 @@ picker is read-only until `TZ` is removed and the instance restarted.
 | `IMG_CACHE_DIR` | `./data/imgcache` | Thumbnail and image cache directory. |
 | `IMG_CACHE_TTL_DAYS` | `5` | How long a cached image is fresh before a refetch is attempted. |
 | `AVATAR_DIR` | `./data/avatars` | Uploaded profile avatars. |
-| `LOG_PATH` | `./data/logs/ytzero.log` | Active log file. Logs also go to stdout and rotate daily in the timezone selected in Settings, to dated files such as `ytzero-2026-07-26.log`; archives are retained. The in-app viewer reads the active file. |
+| `LOG_PATH` | `./data/logs/ytzero.log` | Active log file. Logs also go to stdout and rotate daily in the timezone selected in Settings, to dated files such as `ytzero-2026-07-26.log`. The in-app viewer reads the active file. |
+| `LOG_RETENTION_DAYS` | `30` | Number of dated log archives kept next to the active log; older ones are deleted at rotation. `0` keeps every archive. |
 | `REFRESH_INTERVAL_MINUTES` | `5` | Followed-channel RSS refresh interval. |
 | `ADAPTIVE_REFRESH_MIN_MINUTES` | `10` | Minimum automatic interval for one channel feed. This is the hard cooldown that prevents frequent uploaders from being polled continuously. |
 | `ADAPTIVE_REFRESH_MAX_MINUTES` | `720` | Maximum automatic interval for one channel feed. This guarantees that infrequent channels remain in the refresh rotation. |
@@ -47,6 +48,7 @@ picker is read-only until `TZ` is removed and the instance restarted.
 | `YTDLP_AUTO_UPDATE` | _(unset; `1` in Docker)_ | Initial default for automatic yt-dlp updates (`1` means daily). An administrator can later choose Never, 1, 3, 7, or 30 days and the stable/nightly channel in the Downloads UI. |
 | `APP_URL` | _(derived from request)_ | Public base URL. Used as the OIDC redirect origin and WebAuthn origin when behind a reverse proxy. |
 | `WEBAUTHN_RP_ID` | _(request hostname)_ | Override the WebAuthn Relying Party ID (the registrable domain) when the auto-derived hostname is wrong. |
+| `YTZERO_TRUSTED_PROXIES` | _(loopback and private-network addresses)_ | Comma-separated IPs or CIDRs of reverse proxies whose `X-Forwarded-For`, `X-Real-IP` and `CF-Connecting-IP` headers are trusted when identifying a client for sign-in throttling and public-share rate limits. Connections from any other address are identified by their own IP and the headers are ignored. With the **Proxy header** login method, the identity and groups headers are also accepted only from these addresses, so set this to your proxy's address when using that method. Setting it replaces the default list; `none` trusts no proxy (and therefore accepts no proxy login). |
 | `YTZERO_AUTH_METHOD` | _(unset)_ | Set to `shared` to force shared-password authentication regardless of the saved method. One-click cloud templates set this automatically. |
 | `YTZERO_AUTH_PASSWORD` | _(unset)_ | Shared login password used when `YTZERO_AUTH_METHOD=shared`. It stays environment-owned and is never written to the database, backups, or logs. A missing or empty value leaves forced authentication unconfigured and emits `auth.environment_password_missing`. |
 | `YTZERO_INVIDIOUS_COMPAT` | _(unset)_ | Set to `1` to answer the Invidious API for third-party clients such as Yattee. These routes answer before the session middleware — see [Third-Party Clients](Third-Party-Clients#exposure) before opening an instance to the internet with this set. |
@@ -58,6 +60,7 @@ picker is read-only until `TZ` is removed and the instance restarted.
 | `YTZERO_OFFLINE_COPIES_DIR` | `<data>/offline-copies` | Where those copies are kept, beside the database's folder. |
 | `YTZERO_INVIDIOUS_MAX_FETCHES` | `6` | How many videos are fetched at once for third-party clients. |
 | `YTZERO_AUTH_DISABLE` | _(unset)_ | Set to `1` to force the **None** auth method regardless of the saved setting. Emergency unlock if an auth method locks you out — see [Authentication](Authentication#recovery-anti-lockout). |
+| `YTZERO_INVIDIOUS_COMPAT` | _(unset)_ | Set to `1` or `0` to force the [Invidious-compatible API](Third-Party-Clients) on or off. When unset, an administrator decides in **Settings → Apps & clients** (off by default). When set, it overrides the saved choice. |
 | `YTZERO_BACKGROUND_TASKS` | `1` | Set to `0` on HTTP-only replicas in a PostgreSQL cluster. Such replicas still serve requests and enqueue durable work, but do not start refresh schedulers, the download consumer, automatic yt-dlp updates, or TubeArchivist background synchronization. Exactly one replica should keep the default `1`. |
 | `YTZERO_INSTANCE_NAME` | hostname and port | Optional human-readable node name shown in **Settings → Cluster**. Nomad's `NOMAD_ALLOC_NAME` is used automatically when this variable is unset. Give each concurrently running instance a distinct name. |
 | `APP_EVENT_POLL_INTERVAL_MS` | `750` | PostgreSQL cross-replica live-event polling interval in milliseconds (`100`–`30000`). Usually there is no reason to change it. |
@@ -167,6 +170,23 @@ For Docker Compose, the optional override can be used with the main file:
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d
 ```
+
+The override runs PostgreSQL 19. A data directory created by an earlier major version (the file used PostgreSQL 17 before) is not upgraded in place: PostgreSQL refuses to start and logs that the database files are incompatible with the server. To move the data:
+
+```bash
+# 1. With the old image still running, dump everything.
+docker compose -f docker-compose.yml -f docker-compose.postgres.yml exec postgres pg_dumpall -U ytzero > ytzero-postgres.sql
+# 2. Stop the stack and keep the old directory as a fallback.
+docker compose -f docker-compose.yml -f docker-compose.postgres.yml down
+mv data/postgres data/postgres-17
+# 3. Start only PostgreSQL 19 on an empty directory and restore.
+docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d postgres
+docker compose -f docker-compose.yml -f docker-compose.postgres.yml exec -T postgres psql -U ytzero -d postgres < ytzero-postgres.sql
+# 4. Start YT Zero.
+docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d
+```
+
+Run step 1 before pulling the updated compose file, or pin `image: postgres:17-alpine` until the dump is done. Delete `data/postgres-17` once YT Zero works on the new database.
 
 Back up PostgreSQL with the tools supplied by your PostgreSQL operator (for example `pg_dump` plus tested restore procedures). Portable YT Zero backups remain engine-independent, but they intentionally exclude secrets, downloads, caches, and database implementation metadata.
 

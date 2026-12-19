@@ -2,7 +2,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useSta
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 import { LoaderCircle, Pause, Play, RefreshCw, Volume2, VolumeX } from "lucide-react";
 import { api } from "../api";
-import { audioStallStep, bufferedSecondsAhead, initialAudioStallState } from "../audioStallWatch";
+import { installInitialAudioPlaybackUnlock } from "../audioPlaybackUnlock";
 import { useI18n } from "../i18n";
 import { mediaPlaybackState } from "../mediaSessionState";
 import { img } from "../img";
@@ -10,6 +10,7 @@ import { enforceLocalPlayerVolume } from "../localPlayerVolume";
 import type { WatchPlayerHandle } from "../playerHandle";
 import { Button } from "./ui";
 import { useAudioMediaSource } from "./useAudioMediaSource";
+import { useAudioStallRecovery } from "./useAudioStallRecovery";
 import "./LocalPlayer.css";
 import "./PlayerVolume.css";
 import "./AudioModePlayer.css";
@@ -17,8 +18,6 @@ import "./AudioModePlayer.css";
 const VOLUME_KEY = "localPlayerVolume";
 const MUTED_KEY = "localPlayerMuted";
 const MAX_RETRY_ATTEMPTS = 3;
-const STALL_SAMPLE_MS = 1_000;
-const STALL_NUDGE_SECONDS = 0.01;
 /** How long before the end of an entry the next one is made ready. */
 const PREFETCH_LEAD_SECONDS = 25;
 
@@ -67,9 +66,12 @@ const AudioModePlayer = forwardRef<WatchPlayerHandle, {
   artworkUrl?: string;
   startSeconds?: number;
   playbackRate?: number;
+  autoplay?: boolean;
   keyboardSeekSeconds?: number;
   onEnded?: () => void;
   onReload?: () => void;
+  /** Ask the server for a fresh source before rebuilding a stalled one; a file already kept needs none. */
+  retryRemoteSource?: boolean;
   onNext?: () => void;
   onPrevious?: () => void;
   /**
@@ -91,9 +93,11 @@ const AudioModePlayer = forwardRef<WatchPlayerHandle, {
   artworkUrl,
   startSeconds = 0,
   playbackRate = 1,
+  autoplay = false,
   keyboardSeekSeconds = 5,
   onEnded,
   onReload,
+  retryRemoteSource = true,
   onNext,
   onPrevious,
   nextTrack,
@@ -108,10 +112,11 @@ const AudioModePlayer = forwardRef<WatchPlayerHandle, {
   const startedAtRef = useRef(startSeconds);
   const endedRef = useRef(false);
 
+  const playButtonRef = useRef<HTMLButtonElement>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [playing, setPlaying] = useState(false);
   /** Whether this element has ever played: a pause after that is deliberate. */
-  const everPlayedRef = useRef(false);
+  const playbackStartedRef = useRef(false);
   const [buffering, setBuffering] = useState(true);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -134,8 +139,21 @@ const AudioModePlayer = forwardRef<WatchPlayerHandle, {
     setBuffering(false);
     setPlaying(false);
   }, []);
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio || status === "error" || !autoplay) return;
+    return installInitialAudioPlaybackUnlock({
+      audio,
+      eventTarget: document,
+      hasPlayed: () => playbackStartedRef.current,
+      isExcludedTarget: (target) => target instanceof Node && Boolean(playButtonRef.current?.contains(target)),
+    });
+  }, [autoplay, status]);
+  const hasPlayed = useCallback(() => playbackStartedRef.current, []);
   useAudioMediaSource({
     audioRef,
+    autoplay,
+    hasPlayed,
     live,
     onFatalError: onFatalSourceError,
     playlistSrc: retryPlaylistSrc,
@@ -200,25 +218,6 @@ const AudioModePlayer = forwardRef<WatchPlayerHandle, {
     onTrackAdvanced?.(track.videoId);
     return true;
   }, [audioRef, live, onTrackAdvanced, trackSource]);
-
-  /**
-   * Take the next touch as the permission iOS is waiting for.
-   *
-   * A tap that navigates does not carry its permission to the page it opens,
-   * so a remembered audio mode arrives on a page the listener has not touched
-   * yet and the element is refused the right to start. It looks like nothing
-   * happened, and the way out is to find the play button.
-   *
-   * So while the element has never played, any touch anywhere starts it — the
-   * listener's next gesture, whatever it was for, is a gesture. Once it has
-   * played, this stops: a pause after that is deliberate and must be obeyed.
-   */
-  useEffect(() => {
-    if (playing || status === "error" || everPlayedRef.current) return;
-    const start = () => { void audioRef.current?.play().catch(() => {}); };
-    document.addEventListener("pointerdown", start, { capture: true });
-    return () => document.removeEventListener("pointerdown", start, { capture: true });
-  }, [audioRef, playing, status]);
 
   const setAudioPosition = useCallback((seconds: number) => {
     const audio = audioRef.current;
@@ -295,7 +294,7 @@ const AudioModePlayer = forwardRef<WatchPlayerHandle, {
       if (!volumeControlRef.current?.contains(event.target as Node)) setVolumeOpen(false);
     };
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setVolumeOpen(false);
+      if (event.key === "Escape") { event.preventDefault(); setVolumeOpen(false); }
     };
     document.addEventListener("pointerdown", closeOnOutsidePointer, true);
     document.addEventListener("keydown", closeOnEscape);
@@ -385,71 +384,30 @@ const AudioModePlayer = forwardRef<WatchPlayerHandle, {
     }
   };
 
-  /**
-   * Make a stalled player ask again. A reader whose range request was never
-   * issued keeps its source and its position and simply waits forever; moving
-   * the playhead onto itself forces a fresh request, which costs nothing and
-   * leaves the element — and its connections — exactly as they were.
-   */
-  const nudgeStalledPlayback = useCallback(() => {
-    const audio = audioRef.current;
-    if (!audio || !Number.isFinite(audio.currentTime)) return;
-    setBuffering(true);
-    // Assigning the same position back can be optimised away; a step far below
-    // anything audible cannot, and still lands on the same second.
-    try { audio.currentTime = audio.currentTime + STALL_NUDGE_SECONDS; } catch { return; }
-    void audio.play().catch(() => {});
-  }, []);
-
-  /**
-   * Rebuild the source underneath a player that has stopped being able to
-   * play, keeping the listener where they were. This is the automatic twin of
-   * the retry button, for the failure that never reaches the error state, and
-   * the heavy answer: iOS can keep fetching on the element being replaced, so
-   * a rebuild risks leaving a second loader behind. Only for stalls a nudge
-   * could not clear.
-   */
-  const recoverFromStall = useCallback(async () => {
-    if (!audioRef.current) return;
-    setBuffering(true);
-    try {
-      await api.retryAudio(videoId);
-    } catch {
-      // A failed re-resolve is still worth reloading from: the source may have
-      // been throttled rather than lost, and silence is the alternative.
+  // Automatic twin of the retry button for the stall that never raises an error:
+  // re-resolve the source and reload it, resuming where the listener is now.
+  const rebuildStalledSource = useCallback(async () => {
+    if (retryRemoteSource) {
+      try {
+        const result = await api.retryAudio(videoId);
+        if (result.live !== live) return onReload?.();
+      } catch {
+        // A failed re-resolve is still worth reloading from: the source may have
+        // been throttled rather than lost, and silence is the alternative.
+      }
     }
-    // Read the position only once the new source is about to be attached. A
-    // listener who seeks while the source is being re-resolved would otherwise
-    // be dragged back to wherever they were when the stall was noticed.
+    // Read the position only once the new source is about to be attached, so a
+    // seek made while re-resolving is not undone.
     const audio = audioRef.current;
-    if (!audio) return;
-    startedAtRef.current = audio.currentTime;
+    // A pause pressed while re-resolving would be undone by the reload resuming playback.
+    if (!audio || audio.paused) return;
+    if (Number.isFinite(audio.currentTime) && audio.currentTime > 0) startedAtRef.current = audio.currentTime;
+    setBuffering(true);
     setSourceRevision((revision) => revision + 1);
-  }, [videoId]);
-
-  useEffect(() => {
-    if (live) return;
-    let watch = initialAudioStallState;
-    // Once the element moved on by itself, rebuilding "its" source would mean
-    // rebuilding the wrong one and cutting off what is actually playing.
-    const timer = window.setInterval(() => {
-      const audio = audioRef.current;
-      if (!audio || advancedRef.current) return;
-      const step = audioStallStep(watch, {
-        at: Date.now(),
-        currentTime: audio.currentTime,
-        paused: audio.paused,
-        ended: audio.ended,
-        seeking: audio.seeking,
-        readyState: audio.readyState,
-        bufferedAhead: bufferedSecondsAhead(audio.buffered, audio.currentTime),
-      });
-      watch = step.state;
-      if (step.action === "nudge") nudgeStalledPlayback();
-      else if (step.action === "rebuild") void recoverFromStall();
-    }, STALL_SAMPLE_MS);
-    return () => window.clearInterval(timer);
-  }, [live, nudgeStalledPlayback, recoverFromStall]);
+  }, [live, onReload, retryRemoteSource, videoId]);
+  // Once the element moved on by itself, rebuilding "its" source would mean
+  // rebuilding the wrong one and cutting off what is actually playing.
+  useAudioStallRecovery({ audioRef, enabled: !live && status === "ready", rebuild: rebuildStalledSource, skip: () => advancedRef.current !== null });
 
   // System-level controls keep the same <audio> element alive on the lock
   // screen; the custom controls below only replace its on-page chrome.
@@ -510,9 +468,11 @@ const AudioModePlayer = forwardRef<WatchPlayerHandle, {
     });
     setHandler("nexttrack", onNext ?? null);
     setHandler("previoustrack", onPrevious ?? null);
+    // Registration re-runs while the element keeps playing; the session is only
+    // restated from the element here, never declared over (see the unmount
+    // effect below), or Android drops the lock-screen controls mid-playback.
+    try { navigator.mediaSession.playbackState = mediaPlaybackState(audio); } catch {}
     return () => {
-      try { navigator.mediaSession.metadata = null; } catch {}
-      try { navigator.mediaSession.playbackState = "none"; } catch {}
       for (const action of ["play", "pause", "seekbackward", "seekforward", "seekto", "nexttrack", "previoustrack", "stop"] as MediaSessionAction[]) {
         setHandler(action, null);
       }
@@ -523,6 +483,11 @@ const AudioModePlayer = forwardRef<WatchPlayerHandle, {
   const shownTitle = playingTrack ? playingTrack.title : title;
   const shownChannel = playingTrack ? playingTrack.channelTitle : channelTitle;
   const shownArt = playingTrack ? img(playingTrack.thumbnail) : artworkUrl;
+  useEffect(() => () => {
+    if (!("mediaSession" in navigator)) return;
+    try { navigator.mediaSession.metadata = null; } catch {}
+    try { navigator.mediaSession.playbackState = "none"; } catch {}
+  }, []);
 
   const mediaDuration = duration > 0 ? duration : 0;
   const progress = mediaDuration > 0 ? Math.min(1, currentTime / mediaDuration) : 0;
@@ -577,7 +542,7 @@ const AudioModePlayer = forwardRef<WatchPlayerHandle, {
       <audio
         ref={audioRef}
         className="audio-mode-media"
-        autoPlay
+        autoPlay={autoplay}
         preload="auto"
         playsInline
         aria-label={title ?? t("playerAudioMode")}
@@ -585,16 +550,14 @@ const AudioModePlayer = forwardRef<WatchPlayerHandle, {
         onDurationChange={(event) => setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
         onCanPlay={() => { setStatus("ready"); setBuffering(false); setRetryAttempts(0); }}
         onPlaying={() => { setStatus("ready"); setPlaying(true); setBuffering(false); setRetryAttempts(0); endedRef.current = false; }}
-        onPlay={() => {
-          everPlayedRef.current = true;
+        onPlay={(event) => {
+          playbackStartedRef.current = true;
           setPlaying(true);
-          try { if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing"; } catch {}
+          try { if ("mediaSession" in navigator) navigator.mediaSession.playbackState = mediaPlaybackState(event.currentTarget); } catch {}
         }}
         onPause={(event) => {
           setPlaying(false);
-          try {
-            if ("mediaSession" in navigator) navigator.mediaSession.playbackState = event.currentTarget.ended ? "none" : "paused";
-          } catch {}
+          try { if ("mediaSession" in navigator) navigator.mediaSession.playbackState = mediaPlaybackState(event.currentTarget); } catch {}
         }}
         onWaiting={() => setBuffering(true)}
         onSeeking={() => setBuffering(true)}
@@ -652,7 +615,7 @@ const AudioModePlayer = forwardRef<WatchPlayerHandle, {
           </div>
           {status !== "error" && (
             <div className="audio-mode-player" aria-label={title} tabIndex={-1}>
-              <button className="lp-btn audio-mode-play" onClick={togglePlay} aria-label={playing ? t("playerPause") : t("playerPlay")} disabled={status !== "ready"}>
+              <button ref={playButtonRef} className="lp-btn audio-mode-play" onClick={togglePlay} aria-label={playing ? t("playerPause") : t("playerPlay")} disabled={status !== "ready"}>
                 {playing ? <Pause size={20} fill="currentColor" /> : <Play size={20} fill="currentColor" />}
               </button>
               {live ? (

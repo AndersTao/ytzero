@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { cachedEntry, pendingFetch, startFetch, type MediaKind, type PendingFetch } from "./compat/invidious/mediaCache";
+import { cachedEntry, pendingFetch, startFetch, type MediaKind, type PendingFetch } from "./mediaRelay/cache";
 import { log } from "./logger";
 import { parseMediaSidx, type MediaSidxIndex } from "./mediaSidx";
 import { createVideoVodPresentation, type VideoVodPresentation } from "./videoVodPlaylist";

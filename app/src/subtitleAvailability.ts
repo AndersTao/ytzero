@@ -1,3 +1,4 @@
+import { recordYtdlpRun, youtubeTraffic } from "./youtubeTraffic";
 import { downloadCookiesConfigured, ytdlpCommand } from "./downloadConfig";
 import { log } from "./logger";
 import { subtitleLanguageLabel } from "./subtitleLanguages";
@@ -6,7 +7,9 @@ import { safeSubtitleUpstreamUrl } from "./subtitleUpstream";
 const YOUTUBE_OPAQUE_TRACK_SUFFIX = /^(.*)-[A-Za-z0-9_-]{11}$/;
 const LANGUAGE_CODE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 const METADATA_CACHE_MS = 60_000;
-const MAX_METADATA_BYTES = 1_024 * 1_024;
+// Auto captions list ~150 languages with several formats each, each carrying a
+// long signed URL, which routinely exceeds 1 MiB.
+const MAX_METADATA_BYTES = 8 * 1_024 * 1_024;
 
 export interface AvailableSubtitle {
   lang: string;
@@ -27,6 +30,20 @@ interface CacheEntry {
 }
 
 const metadataCache = new Map<string, CacheEntry>();
+const MAX_CACHED_METADATA = 32;
+
+/** Entries are never read again once expired, so drop them on insert, then
+ * evict the oldest ready entries beyond the cap (Map keeps insertion order). */
+function pruneMetadataCache(): void {
+  const current = Date.now();
+  for (const [key, entry] of metadataCache) {
+    if (!entry.pending && entry.expiresAt <= current) metadataCache.delete(key);
+  }
+  for (const [key, entry] of metadataCache) {
+    if (metadataCache.size <= MAX_CACHED_METADATA) break;
+    if (!entry.pending) metadataCache.delete(key);
+  }
+}
 
 /** Collapse only YouTube's opaque 11-character per-audio-track suffix. */
 export function normalizeSubtitleLanguage(code: string): string {
@@ -116,12 +133,18 @@ async function readTextLimited(stream: ReadableStream<Uint8Array>, limit = MAX_M
   return new TextDecoder().decode(Buffer.concat(chunks));
 }
 
-function parseMetadata(output: string): SubtitleMetadata {
+/** yt-dlp prints the bare string `NA` for a field a video lacks (no uploader subtitles). */
+function parseCaptionMap(line: string): Record<string, unknown> {
+  const trimmed = line.trim();
+  return trimmed === "NA" ? {} : mapFromJson(JSON.parse(trimmed));
+}
+
+export function parseMetadata(output: string): SubtitleMetadata {
   const lines = output.split(/\r?\n/).filter(Boolean);
   if (lines.length < 2) throw new Error("subtitle metadata was incomplete");
   return {
-    subtitles: mapFromJson(JSON.parse(lines[0])),
-    automaticCaptions: mapFromJson(JSON.parse(lines[1])),
+    subtitles: parseCaptionMap(lines[0]),
+    automaticCaptions: parseCaptionMap(lines[1]),
   };
 }
 
@@ -132,6 +155,7 @@ async function fetchMetadata(userId: number, videoId: string): Promise<SubtitleM
   let proc: ReturnType<typeof Bun.spawn> | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   try {
+    await youtubeTraffic.acquire();
     const spawned = Bun.spawn(ytdlpCommand(userId, [
       "--ignore-config", "--no-playlist", "--no-warnings", "--skip-download",
       "--print", "%(subtitles)j",
@@ -148,6 +172,7 @@ async function fetchMetadata(userId: number, videoId: string): Promise<SubtitleM
       new Response(spawned.stderr as ReadableStream<Uint8Array>).text(),
       spawned.exited,
     ]);
+    recordYtdlpRun(exitCode, stderr);
     clearTimeout(timer);
     timer = null;
     if (timedOut || exitCode !== 0) throw new Error(timedOut ? "subtitle metadata timed out" : stderr.trim().slice(-500) || `yt-dlp exited with ${exitCode}`);
@@ -170,13 +195,18 @@ async function cachedMetadata(userId: number, videoId: string): Promise<Subtitle
   if (current?.value && current.expiresAt > Date.now()) return current.value;
   if (current?.pending) return current.pending;
   const pending = fetchMetadata(userId, videoId);
+  pruneMetadataCache();
   metadataCache.set(key, { expiresAt: Date.now() + METADATA_CACHE_MS, pending });
   try {
     const value = await pending;
-    metadataCache.set(key, { expiresAt: Date.now() + METADATA_CACHE_MS, value });
+    if (metadataCache.get(key)?.pending === pending) {
+      metadataCache.delete(key);
+      pruneMetadataCache();
+      metadataCache.set(key, { expiresAt: Date.now() + METADATA_CACHE_MS, value });
+    }
     return value;
   } catch (error) {
-    metadataCache.delete(key);
+    if (metadataCache.get(key)?.pending === pending) metadataCache.delete(key);
     throw error;
   }
 }
@@ -197,6 +227,10 @@ export async function subtitleStreamForVideo(userId: number, videoId: string, la
     if (url) return url;
   }
   return null;
+}
+
+export function invalidateSubtitleAvailability(userId: number, videoId: string): void {
+  metadataCache.delete(`${userId}:${videoId}`);
 }
 
 export function clearSubtitleAvailabilityCache(): void {

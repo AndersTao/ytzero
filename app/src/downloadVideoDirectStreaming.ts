@@ -1,12 +1,25 @@
 import { createHash } from "node:crypto";
+import { recordYtdlpRun, youtubeTraffic } from "./youtubeTraffic";
 import { database } from "./database";
 import { downloadCookieAttempts, isAnonymousAddressRefusal, recordDownloadAttempt } from "./downloadStrategy";
 import { fetchGoogleVideoResponse, safeGoogleVideoUrl } from "./audioUpstreamUrl";
 import { log } from "./logger";
 import { parseMediaSidx, type MediaSidxIndex } from "./mediaSidx";
 import { ytdlpAttemptArgs } from "./downloadConfig";
-import { parseYtdlpHttpHeaders, rangedYtdlpHeaders, type YtdlpHttpHeaders } from "./ytdlpHttpHeaders";
+import { parseYtdlpHttpHeaders, rangedYtdlpHeaders } from "./ytdlpHttpHeaders";
 import { MediaRequestQueue } from "./mediaRequestQueue";
+import {
+  compareDirectVideos,
+  DIRECT_AUDIO_LANGUAGE,
+  directAudioTracks,
+  directQualityId,
+  directVideoQualities,
+  sourcesForChoice,
+  type DirectAudioTrack,
+  type DirectVideoChoiceSources,
+  type DirectVideoMediaSource,
+  type DirectVideoQuality,
+} from "./directVideoChoice";
 import {
   createVideoVodPresentation,
   DIRECT_VIDEO_HLS_MAX_RANGE_BYTES,
@@ -14,7 +27,7 @@ import {
 } from "./videoVodPlaylist";
 import type { DlSettings } from "./downloader";
 import { potArgsFor } from "./ytdlpPotProvider";
-import { audioLanguageFor, preferDubbedAudio } from "./audioTrackLanguage";
+import { preferDubbedAudio, preferredAudioLanguage } from "./audioLanguage";
 
 interface DownloadVideoDirectStreamingDependencies {
   YTDLP: string;
@@ -31,6 +44,10 @@ interface DownloadVideoDirectStreamingDependencies {
   now?: () => number;
   resolveTimeoutMs?: number;
   rangeTimeoutMs?: number;
+  /** Waits between retries of a 403 on the index fetch (same URLs, no new lookup). */
+  indexRetryDelaysMs?: number[];
+  /** How long a build that failed at the index stage is remembered, per profile, video and choice. */
+  failedBuildCacheMs?: number;
 }
 
 interface YtdlpFormat {
@@ -50,33 +67,23 @@ interface YtdlpFormat {
   filesize_approx?: unknown;
   audio_channels?: unknown;
   http_headers?: unknown;
+  dynamic_range?: unknown;
+  language?: unknown;
+  format_note?: unknown;
 }
 
 interface YtdlpSelection {
   duration?: unknown;
+  formats?: unknown;
   requested_formats?: unknown;
   requested_downloads?: unknown;
   http_headers?: unknown;
 }
 
-export interface DirectVideoMediaSource {
-  formatId: string;
-  url: string;
-  expiresAt: number;
-  codec: string;
-  width: number | null;
-  height: number | null;
-  fps: number | null;
-  bitrate: number | null;
-  channels: number | null;
-  httpHeaders: YtdlpHttpHeaders;
-}
+export type { DirectVideoMediaSource };
 
-interface DirectVideoSources {
-  video: DirectVideoMediaSource;
-  audio: DirectVideoMediaSource;
+interface DirectVideoSources extends DirectVideoChoiceSources {
   durationSeconds: number;
-  expiresAt: number;
 }
 
 type SourceResolutionResult =
@@ -93,6 +100,8 @@ interface IndexedSource {
 interface DirectVideoSession {
   userId: number;
   videoId: string;
+  /** The quality and audio language the player asked for; null is the profile's default stream. */
+  choice: string | null;
   sources: DirectVideoSources;
   video: IndexedSource;
   audio: IndexedSource;
@@ -117,6 +126,14 @@ export type DirectVideoPlaylistResult =
   | { kind: "stale" }
   | { kind: "failed" };
 
+/** What the player's gear menu can offer for one video. */
+export interface DirectVideoOptions {
+  qualities: DirectVideoQuality[];
+  audioTracks: DirectAudioTrack[];
+  /** The quality part of `q` that the default stream (no `q`) plays. */
+  defaultQuality: string;
+}
+
 export type DirectVideoResourceResult =
   | { kind: "response"; response: Response }
   | { kind: "not_found" }
@@ -126,19 +143,12 @@ export type DirectVideoResourceResult =
 type SessionBuildResult =
   | { kind: "ready"; session: DirectVideoSession }
   | { kind: "unsupported"; expiresAt: number }
-  | { kind: "failed" };
+  | { kind: "failed"; retryAfter?: number };
 
-/**
- * Why reading a stream's index gave up.
- *
- * Every one of these ends as the same 502, and the route has nothing else to
- * say: a television reports that the video will not play and the instance's
- * log carries one line saying a request failed. Naming the step turns that
- * into an answer — a signed URL refused by the host that issued it is not the
- * same problem as a range the host answered with the wrong bytes.
- */
-type IndexFailure = "refused" | "no_response" | "timeout" | "invalid_range" | "short_body" | "index_too_large";
-
+/** Safety net for URLs googlevideo briefly answers 403 until their `available_at`. */
+const DEFAULT_INDEX_RETRY_DELAYS_MS = [400, 600, 1000, 1000, 1000];
+const INDEX_RETRY_BUDGET_MS = 4500;
+const DEFAULT_FAILED_BUILD_CACHE_MS = 5000;
 const INITIAL_INDEX_BYTES = 64 * 1024;
 const MAX_INDEX_BYTES = 2 * 1024 * 1024;
 const DEFAULT_RESOLVE_TIMEOUT_MS = 30_000;
@@ -179,7 +189,10 @@ function selectedSource(format: YtdlpFormat, kind: "audio" | "video", now: numbe
   const httpHeaders = parseYtdlpHttpHeaders(JSON.stringify(format.http_headers ?? fallbackHeaders ?? null));
   if (!formatId || !url || !httpHeaders || !/^https?$/.test(protocol)) return null;
   if (kind === "video") {
-    if (extension !== "mp4" || !videoCodec.startsWith("avc1") || (audioCodec && audioCodec !== "none")) return null;
+    if (extension !== "mp4" || !(videoCodec.startsWith("avc1") || videoCodec.startsWith("av01"))
+      || (audioCodec && audioCodec !== "none")) return null;
+    // HDR needs a matching display and tone mapping the browser may not do; leave it out.
+    if (typeof format.dynamic_range === "string" && format.dynamic_range !== "SDR") return null;
   } else if ((extension !== "m4a" && extension !== "mp4")
     || !audioCodec.startsWith("mp4a") || (videoCodec && videoCodec !== "none")) return null;
   const bitrate = numberOrNull(kind === "video" ? (format.vbr ?? format.tbr) : (format.abr ?? format.tbr));
@@ -194,6 +207,8 @@ function selectedSource(format: YtdlpFormat, kind: "audio" | "video", now: numbe
     bitrate: bitrate == null ? null : bitrate * 1000,
     channels: numberOrNull(format.audio_channels),
     httpHeaders,
+    language: kind === "audio" && typeof format.language === "string" ? format.language : null,
+    originalLanguage: kind === "audio" && typeof format.format_note === "string" && /original/i.test(format.format_note),
   };
   if (kind === "video" && (result.width == null || result.width <= 0 || result.height == null || result.height <= 0
     || result.fps == null || result.fps <= 0 || result.bitrate == null || result.bitrate <= 0)) return null;
@@ -201,15 +216,47 @@ function selectedSource(format: YtdlpFormat, kind: "audio" | "video", now: numbe
   return result;
 }
 
-function parseSelection(stdout: string, now: number): DirectVideoSources | null {
+/** Every SDR H.264 or AV1 MP4 video format yt-dlp listed. */
+function alternativeVideos(selection: YtdlpSelection, now: number): DirectVideoMediaSource[] {
+  const formats = Array.isArray(selection.formats) ? selection.formats as YtdlpFormat[] : [];
+  return formats
+    .flatMap((format) => {
+      if (typeof format.vcodec !== "string" || format.vcodec === "none") return [];
+      const source = selectedSource(format, "video", now, selection.http_headers);
+      return source ? [source] : [];
+    })
+    .sort(compareDirectVideos);
+}
+
+/** The best AAC format of each audio language, original language first. */
+function alternativeAudios(selection: YtdlpSelection, now: number): DirectVideoMediaSource[] {
+  const formats = Array.isArray(selection.formats) ? selection.formats as YtdlpFormat[] : [];
+  const best = new Map<string, DirectVideoMediaSource>();
+  for (const format of formats) {
+    if (typeof format.acodec !== "string" || format.acodec === "none") continue;
+    if (typeof format.vcodec === "string" && format.vcodec !== "none") continue;
+    // Dynamic-range-compressed variants repeat each language; the plain track is the one to offer.
+    if (typeof format.format_id === "string" && /drc/i.test(format.format_id)) continue;
+    const source = selectedSource(format, "audio", now, selection.http_headers);
+    if (!source?.language || !DIRECT_AUDIO_LANGUAGE.test(source.language)) continue;
+    const current = best.get(source.language);
+    if (!current || source.bitrate! > current.bitrate!) best.set(source.language, source);
+  }
+  return [...best.values()].sort((left, right) => Number(right.originalLanguage) - Number(left.originalLanguage)
+    || left.language!.localeCompare(right.language!));
+}
+
+/** yt-dlp prints the bare JSON value `null` (age-restricted videos) or no object at all: no sources. */
+export function parseSelection(stdout: string, now: number): DirectVideoSources | null {
   const line = stdout.trim();
   if (!line) return null;
-  let selection: YtdlpSelection;
+  let selection: YtdlpSelection | null;
   try {
-    selection = JSON.parse(line) as YtdlpSelection;
+    selection = JSON.parse(line) as YtdlpSelection | null;
   } catch {
     return null;
   }
+  if (!selection || typeof selection !== "object" || Array.isArray(selection)) return null;
   const requestedFormats = Array.isArray(selection.requested_formats)
     ? selection.requested_formats as YtdlpFormat[]
     : [];
@@ -228,7 +275,12 @@ function parseSelection(stdout: string, now: number): DirectVideoSources | null 
   const audio = selectedSource(audioFormat, "audio", now, selection.http_headers);
   const durationSeconds = numberOrNull(selection.duration);
   if (!video || !audio || durationSeconds == null || durationSeconds <= 0) return null;
-  return { video, audio, durationSeconds, expiresAt: Math.min(video.expiresAt, audio.expiresAt) };
+  return {
+    video, audio, durationSeconds,
+    expiresAt: Math.min(video.expiresAt, audio.expiresAt),
+    alternatives: alternativeVideos(selection, now),
+    audioAlternatives: alternativeAudios(selection, now),
+  };
 }
 
 function redactDiagnostic(value: string): string {
@@ -287,14 +339,24 @@ export function createDownloadVideoDirectStreaming(dependencies: DownloadVideoDi
     now = Date.now,
     resolveTimeoutMs = DEFAULT_RESOLVE_TIMEOUT_MS,
     rangeTimeoutMs = DEFAULT_RANGE_TIMEOUT_MS,
+    indexRetryDelaysMs = DEFAULT_INDEX_RETRY_DELAYS_MS,
+    failedBuildCacheMs = DEFAULT_FAILED_BUILD_CACHE_MS,
   } = dependencies;
   const sourceCache = new Map<string, CachedResolution>();
   const sourceResolutions = new Map<string, SharedOperation<SourceResolutionResult>>();
   const sessions = new Map<string, DirectVideoSession>();
   const sessionBuilds = new Map<string, SharedOperation<SessionBuildResult>>();
   const unsupported = new Map<string, number>();
+  const failedBuilds = new Map<string, number>();
+  // A session is keyed by profile, video and the viewer's quality/audio choice,
+  // so a second player on the same video keeps its own stream when one switches.
+  const sessionKeyFor = (userId: number, videoId: string, choice: string | null) => (
+    choice ? `${keyFor(userId, videoId)}|${choice}` : keyFor(userId, videoId)
+  );
+  const videoKeyOf = (sessionKey: string) => sessionKey.split("|", 1)[0]!;
   const rangeRequests = new MediaRequestQueue(MAX_BUFFERED_RANGE_REQUESTS_PER_PROFILE, 32);
 
+  // The progressive fallback remains separate: YouTube muxes it with original audio.
   async function formatSelector(userId: number): Promise<string> {
     const setting = await dlSettings(userId);
     const parsedHeight = setting.quality === "best" ? null : Number(setting.quality);
@@ -303,7 +365,7 @@ export function createDownloadVideoDirectStreaming(dependencies: DownloadVideoDi
       : "";
     const video = `bestvideo[ext=mp4][vcodec^=avc1][protocol^=http]${cap}`;
     const audio = "bestaudio[ext=m4a][acodec^=mp4a][protocol^=http]";
-    return `${preferDubbedAudio(video, audio, audioLanguageFor(userId))}${video}+${audio}`;
+    return preferDubbedAudio(video, audio, preferredAudioLanguage(userId), "");
   }
 
   async function resolveAttempt(
@@ -322,6 +384,7 @@ export function createDownloadVideoDirectStreaming(dependencies: DownloadVideoDi
       ...potArgsFor(useCookies),
     ];
     if (signal.aborted) return { kind: "failed" };
+    await youtubeTraffic.acquire();
     let process: ReturnType<typeof Bun.spawn>;
     try {
       process = spawn([YTDLP, ...ytdlpAttemptArgs(args, useCookies, useCookies ? downloadCookiesFile(userId) : null)], { stdout: "pipe", stderr: "pipe" });
@@ -336,6 +399,7 @@ export function createDownloadVideoDirectStreaming(dependencies: DownloadVideoDi
         new Response(process.stderr as ReadableStream<Uint8Array>).text(),
         process.exited,
       ]);
+      recordYtdlpRun(exitCode, stderr);
       if (signal.aborted) return { kind: "failed" };
       if (exitCode !== 0) {
         log.warn("downloads.direct_stream_source_attempt_failed", {
@@ -402,12 +466,11 @@ export function createDownloadVideoDirectStreaming(dependencies: DownloadVideoDi
     const cached = sourceCache.get(key);
     if (cached && cached.expiresAt > now()) return { kind: "sources", sources: cached.sources };
     if (cached) sourceCache.delete(key);
+    // A forced refresh joins a resolution already in flight: it yields fresh
+    // URLs anyway, and aborting it would fail every sibling session (other
+    // quality/audio choices) waiting on the same video.
     let operation = sourceResolutions.get(key);
-    if (!operation || force) {
-      if (force && operation) {
-        sourceResolutions.delete(key);
-        operation.controller.abort();
-      }
+    if (!operation) {
       const controller = new AbortController();
       operation = { controller, promise: Promise.resolve({ kind: "failed" }), settled: false, waiters: 0 };
       const current = operation;
@@ -493,30 +556,61 @@ export function createDownloadVideoDirectStreaming(dependencies: DownloadVideoDi
     };
   }
 
-  async function readIndex(source: DirectVideoMediaSource, signal: AbortSignal): Promise<
+  function sleepAbortable(milliseconds: number, signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return Promise.resolve();
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, milliseconds);
+    signal.addEventListener("abort", done, { once: true });
+    return promise;
+  }
+
+  async function readIndex(
+    source: DirectVideoMediaSource,
+    signal: AbortSignal,
+    context: { userId: number; videoId: string },
+    retryDelays: number[] = indexRetryDelaysMs,
+  ): Promise<
     | { kind: "ok"; indexed: IndexedSource }
     | { kind: "unsupported" }
-    | { kind: "failed"; reason: IndexFailure; status?: number }
+    | { kind: "failed" }
   > {
     let requestedBytes = INITIAL_INDEX_BYTES;
+    let refusals = 0;
+    const startedAt = now();
+    const fail = (reason: string, response: Response | null) => {
+      log.warn("downloads.direct_stream_index_failed", {
+        ...context, itag: source.formatId, reason, status: response?.status ?? null, retries: refusals,
+      });
+      return { kind: "failed" as const };
+    };
     while (!signal.aborted && requestedBytes <= MAX_INDEX_BYTES) {
       const operation = requestSignal(signal, rangeTimeoutMs, "direct video index timeout");
       try {
         const response = await fetchRange(source, 0, requestedBytes - 1, operation.signal);
+        if (response?.status === 403 && refusals < retryDelays.length && now() - startedAt < INDEX_RETRY_BUDGET_MS) {
+          // googlevideo can hold a fresh signed URL back with 403 until its available_at.
+          await response.body?.cancel().catch(() => {});
+          await sleepAbortable(retryDelays[refusals]!, signal);
+          refusals += 1;
+          continue;
+        }
         if (!response || response.status === 403 || response.status === 404 || response.status === 410) {
           await response?.body?.cancel().catch(() => {});
-          return response
-            ? { kind: "failed", reason: "refused", status: response.status }
-            : { kind: "failed", reason: operation.signal.aborted ? "timeout" : "no_response" };
+          return fail(response ? "upstream_refused" : "fetch_failed", response);
         }
         const range = validatedContentRange(response, 0, requestedBytes - 1);
         if (!range) {
           await response.body?.cancel().catch(() => {});
-          return { kind: "failed", reason: "invalid_range", status: response.status };
+          return fail("bad_range", response);
         }
         const buffer = await response.arrayBuffer().catch(() => null);
         if (!buffer || buffer.byteLength !== range.length || operation.signal.aborted) {
-          return { kind: "failed", reason: operation.signal.aborted ? "timeout" : "short_body", status: response.status };
+          return fail(operation.signal.aborted ? "aborted" : "short_body", response);
         }
         const bytes = new Uint8Array(buffer);
         const parsed = parseMediaSidx(bytes, range.total);
@@ -533,20 +627,24 @@ export function createDownloadVideoDirectStreaming(dependencies: DownloadVideoDi
         operation.dispose();
       }
     }
-    return { kind: "failed", reason: signal.aborted ? "timeout" : "index_too_large" };
+    return fail(signal.aborted ? "aborted" : "index_too_large", null);
   }
 
-  function presentationFor(videoId: string, sources: DirectVideoSources, video: IndexedSource, audio: IndexedSource) {
-    const generation = createHash("sha256").update([
+  function generationFor(sources: DirectVideoSources, video: IndexedSource, audio: IndexedSource): string {
+    return createHash("sha256").update([
       video.fingerprint,
       audio.fingerprint,
       sources.video.formatId,
       sources.audio.formatId,
     ].join(":"), "utf8").digest("hex").slice(0, 24);
+  }
+
+  function presentationFor(videoId: string, sources: DirectVideoSources, video: IndexedSource, audio: IndexedSource, generation: string, choice: string | null) {
     return createVideoVodPresentation({
       videoId,
       resourcePath,
       resourceVersion: generation,
+      resourceChoice: choice,
       video: video.index,
       audio: audio.index,
       metadata: {
@@ -562,7 +660,7 @@ export function createDownloadVideoDirectStreaming(dependencies: DownloadVideoDi
     });
   }
 
-  async function buildSession(userId: number, videoId: string, signal: AbortSignal): Promise<SessionBuildResult> {
+  async function buildSession(userId: number, videoId: string, choice: string | null, signal: AbortSignal): Promise<SessionBuildResult> {
     if (!await videoAvailable(videoId)) {
       // The route read the row and let this through, so a refusal here means
       // the two disagree about the same video: worth a line, not a bare 502.
@@ -576,50 +674,43 @@ export function createDownloadVideoDirectStreaming(dependencies: DownloadVideoDi
       expiresAt: now() + (resolution.cacheable === false ? 0 : TRANSIENT_UNSUPPORTED_CACHE_MS),
     };
     if (resolution.kind === "failed" || signal.aborted) return { kind: "failed" };
-    const sources = resolution.sources;
+    // A format that is no longer listed is not a confirmed incompatibility: leave it uncached.
+    const sources = sourcesForChoice(resolution.sources, choice);
+    if (!sources) return { kind: "unsupported", expiresAt: 0 };
+    const context = { userId, videoId };
     const [video, audio] = await Promise.all([
-      readIndex(sources.video, signal),
-      readIndex(sources.audio, signal),
+      readIndex(sources.video, signal, context),
+      readIndex(sources.audio, signal, context),
     ]);
     if (signal.aborted || video.kind === "failed" || audio.kind === "failed") {
-      // Without this the only trace of a video that will not play is a 502 in
-      // the request log, which names neither the step nor the stream.
-      const failed = video.kind === "failed" ? { stream: "video" as const, ...video } : audio.kind === "failed" ? { stream: "audio" as const, ...audio } : null;
-      if (failed) log.warn("downloads.direct_stream_index_failed", {
-        userId, videoId, stream: failed.stream, reason: failed.reason, status: failed.status ?? null,
-      });
       // A refused signed URL must not poison every manifest retry for hours.
       const key = keyFor(userId, videoId);
-      if (sourceCache.get(key)?.sources === sources) sourceCache.delete(key);
-      return { kind: "failed" };
+      if (sourceCache.get(key)?.sources === resolution.sources) sourceCache.delete(key);
+      return failedBuildCacheMs > 0 && !signal.aborted
+        ? { kind: "failed", retryAfter: now() + failedBuildCacheMs }
+        : { kind: "failed" };
     }
     if (video.kind === "unsupported" || audio.kind === "unsupported") return {
       kind: "unsupported",
       expiresAt: Math.min(sources.expiresAt, now() + TRANSIENT_UNSUPPORTED_CACHE_MS),
     };
-    const presentationResult = presentationFor(videoId, sources, video.indexed, audio.indexed);
+    const generation = generationFor(sources, video.indexed, audio.indexed);
+    const presentationResult = presentationFor(videoId, sources, video.indexed, audio.indexed, generation, choice);
     if (presentationResult.kind === "unsupported") {
       log.info("downloads.direct_stream_unavailable", {
-        userId, videoId, reason: presentationResult.reason,
+        userId, videoId, choice, reason: presentationResult.reason,
       });
       return { kind: "unsupported", expiresAt: Math.min(sources.expiresAt, now() + TRANSIENT_UNSUPPORTED_CACHE_MS) };
     }
-    const presentation = presentationResult.presentation;
-    const generation = createHash("sha256").update([
-      video.indexed.fingerprint,
-      audio.indexed.fingerprint,
-      sources.video.formatId,
-      sources.audio.formatId,
-    ].join(":"), "utf8").digest("hex").slice(0, 24);
     try { await prioritizeDownload?.(userId, videoId); } catch {
       log.warn("downloads.direct_stream_download_priority_failed", { userId, videoId });
     }
     if (signal.aborted) return { kind: "failed" };
     const session: DirectVideoSession = {
-      userId, videoId, sources,
+      userId, videoId, choice, sources,
       video: video.indexed,
       audio: audio.indexed,
-      presentation,
+      presentation: presentationResult.presentation,
       generation,
       refresh: null,
       lastAccess: now(),
@@ -639,6 +730,9 @@ export function createDownloadVideoDirectStreaming(dependencies: DownloadVideoDi
     for (const [key, expiresAt] of unsupported) {
       if (expiresAt <= current) unsupported.delete(key);
     }
+    for (const [key, expiresAt] of failedBuilds) {
+      if (expiresAt <= current) failedBuilds.delete(key);
+    }
     while (sessions.size > MAX_DIRECT_SESSIONS) {
       const oldest = [...sessions].sort((left, right) => left[1].lastAccess - right[1].lastAccess)[0]?.[0];
       if (!oldest) break;
@@ -646,10 +740,16 @@ export function createDownloadVideoDirectStreaming(dependencies: DownloadVideoDi
     }
   }
 
-  async function getSession(userId: number, videoId: string, signal?: AbortSignal): Promise<SessionBuildResult> {
+  /** `choice` is the quality/audio the player asked for; null is the profile's default stream. */
+  async function getSession(
+    userId: number,
+    videoId: string,
+    signal?: AbortSignal,
+    choice: string | null = null,
+  ): Promise<SessionBuildResult> {
     if (signal?.aborted) return { kind: "failed" };
     sweep();
-    const key = keyFor(userId, videoId);
+    const key = sessionKeyFor(userId, videoId, choice);
     const existing = sessions.get(key);
     if (existing) {
       existing.lastAccess = now();
@@ -657,14 +757,20 @@ export function createDownloadVideoDirectStreaming(dependencies: DownloadVideoDi
     }
     const unsupportedUntil = unsupported.get(key);
     if (unsupportedUntil && unsupportedUntil > now()) return { kind: "unsupported", expiresAt: unsupportedUntil };
+    const failedUntil = failedBuilds.get(key);
+    if (failedUntil !== undefined) {
+      if (failedUntil > now()) return { kind: "failed" };
+      failedBuilds.delete(key);
+    }
     let operation = sessionBuilds.get(key);
     if (!operation) {
       const controller = new AbortController();
       operation = { controller, promise: Promise.resolve({ kind: "failed" }), settled: false, waiters: 0 };
       const current = operation;
-      current.promise = buildSession(userId, videoId, controller.signal)
+      current.promise = buildSession(userId, videoId, choice, controller.signal)
         .then((result) => {
           if (result.kind === "ready" && !controller.signal.aborted) sessions.set(key, result.session);
+          if (result.kind === "failed" && result.retryAfter && !controller.signal.aborted) failedBuilds.set(key, result.retryAfter);
           if (result.kind === "unsupported" && !controller.signal.aborted) unsupported.set(key, result.expiresAt);
           return controller.signal.aborted ? { kind: "failed" as const } : result;
         })
@@ -695,7 +801,8 @@ export function createDownloadVideoDirectStreaming(dependencies: DownloadVideoDi
         for (let attempt = 1; attempt <= 2; attempt += 1) {
           const resolution = await resolveSources(session.userId, session.videoId, controller.signal, true);
           if (resolution.kind !== "sources" || controller.signal.aborted) return null;
-          const sources = resolution.sources;
+          const sources = sourcesForChoice(resolution.sources, session.choice);
+          if (!sources) return null;
           if (sources.video.formatId !== session.sources.video.formatId
             || sources.audio.formatId !== session.sources.audio.formatId) return null;
           // YouTube can hand back the same expired bearer URL briefly. Do not
@@ -707,9 +814,10 @@ export function createDownloadVideoDirectStreaming(dependencies: DownloadVideoDi
             }
             return null;
           }
+          const context = { userId: session.userId, videoId: session.videoId };
           const [video, audio] = await Promise.all([
-            readIndex(sources.video, controller.signal),
-            readIndex(sources.audio, controller.signal),
+            readIndex(sources.video, controller.signal, context, []),
+            readIndex(sources.audio, controller.signal, context, []),
           ]);
           if (video.kind !== "ok" || audio.kind !== "ok") {
             if (attempt === 1 && !controller.signal.aborted) continue;
@@ -749,14 +857,32 @@ export function createDownloadVideoDirectStreaming(dependencies: DownloadVideoDi
     file: "index.m3u8" | "video.m3u8" | "audio.m3u8",
     signal?: AbortSignal,
     generation?: string | null,
+    choice: string | null = null,
   ): Promise<DirectVideoPlaylistResult> {
-    const result = await getSession(userId, videoId, signal);
+    const result = await getSession(userId, videoId, signal, choice);
     if (result.kind !== "ready") return { kind: result.kind };
     result.session.lastAccess = now();
     if (file === "index.m3u8") return { kind: "playlist", playlist: result.session.presentation.masterPlaylist };
     if (!generation || generation !== result.session.generation) return { kind: "stale" };
     if (file === "video.m3u8") return { kind: "playlist", playlist: result.session.presentation.videoPlaylist };
     return { kind: "playlist", playlist: result.session.presentation.audioPlaylist };
+  }
+
+  /** The quality and audio menus for a video, from the same cached lookup playback uses. */
+  async function getDirectOptions(
+    userId: number,
+    videoId: string,
+    signal?: AbortSignal,
+  ): Promise<{ kind: "options"; options: DirectVideoOptions } | { kind: "failed" }> {
+    if (!await videoAvailable(videoId)) return { kind: "failed" };
+    const resolution = await resolveSources(userId, videoId, signal);
+    if (resolution.kind !== "sources") return { kind: "failed" };
+    const { sources } = resolution;
+    return { kind: "options", options: {
+      qualities: directVideoQualities(sources.alternatives),
+      audioTracks: directAudioTracks(sources),
+      defaultQuality: directQualityId(sources.video),
+    } };
   }
 
   function requestedRange(value: string | null): { start: number; end: number } | null {
@@ -795,7 +921,7 @@ export function createDownloadVideoDirectStreaming(dependencies: DownloadVideoDi
         const refreshed = await refreshSession(active, signal);
         if (!refreshed) {
           if (signal?.aborted) return { kind: "failed" };
-          sessions.delete(keyFor(active.userId, active.videoId));
+          sessions.delete(sessionKeyFor(active.userId, active.videoId, active.choice));
           return { kind: "stale" };
         }
         active = refreshed;
@@ -809,7 +935,7 @@ export function createDownloadVideoDirectStreaming(dependencies: DownloadVideoDi
           const refreshed = await refreshSession(active, operation.signal);
           if (!refreshed) {
             if (operation.signal.aborted) return { kind: "failed" };
-            sessions.delete(keyFor(active.userId, active.videoId));
+            sessions.delete(sessionKeyFor(active.userId, active.videoId, active.choice));
             return { kind: "stale" };
           }
           source = refreshed[kind].source;
@@ -867,8 +993,9 @@ export function createDownloadVideoDirectStreaming(dependencies: DownloadVideoDi
     range: string | null,
     signal?: AbortSignal,
     generation?: string | null,
+    choice: string | null = null,
   ): Promise<DirectVideoResourceResult> {
-    const result = await getSession(userId, videoId, signal);
+    const result = await getSession(userId, videoId, signal, choice);
     if (result.kind === "unsupported") return { kind: "not_found" };
     if (result.kind === "failed") return { kind: "failed" };
     if (!generation || generation !== result.session.generation) return { kind: "stale" };
@@ -884,18 +1011,25 @@ export function createDownloadVideoDirectStreaming(dependencies: DownloadVideoDi
   }
 
   function invalidateDirectHlsSession(videoId: string, userId?: number): void {
-    const invalidateKey = (key: string) => {
-      sourceCache.delete(key);
-      unsupported.delete(key);
-      sessions.get(key)?.refresh?.controller.abort();
-      sessions.delete(key);
-      const resolution = sourceResolutions.get(key);
+    const invalidateKey = (videoKey: string) => {
+      sourceCache.delete(videoKey);
+      const resolution = sourceResolutions.get(videoKey);
       if (resolution) {
-        sourceResolutions.delete(key);
+        sourceResolutions.delete(videoKey);
         resolution.controller.abort();
       }
-      const build = sessionBuilds.get(key);
-      if (build) {
+      for (const key of [...unsupported.keys(), ...failedBuilds.keys()]) {
+        if (videoKeyOf(key) !== videoKey) continue;
+        unsupported.delete(key);
+        failedBuilds.delete(key);
+      }
+      for (const [key, session] of sessions) {
+        if (videoKeyOf(key) !== videoKey) continue;
+        session.refresh?.controller.abort();
+        sessions.delete(key);
+      }
+      for (const [key, build] of sessionBuilds) {
+        if (videoKeyOf(key) !== videoKey) continue;
         sessionBuilds.delete(key);
         build.controller.abort();
       }
@@ -904,9 +1038,17 @@ export function createDownloadVideoDirectStreaming(dependencies: DownloadVideoDi
       invalidateKey(keyFor(userId, videoId));
       return;
     }
-    for (const key of new Set([...sourceCache.keys(), ...sessions.keys(), ...sessionBuilds.keys()])) {
-      if (key.endsWith(`:${videoId}`)) invalidateKey(key);
+    for (const videoKey of trackedVideoKeys()) {
+      if (videoKey.endsWith(`:${videoId}`)) invalidateKey(videoKey);
     }
+  }
+
+  function trackedVideoKeys(): Set<string> {
+    return new Set([
+      ...sourceCache.keys(),
+      ...sourceResolutions.keys(),
+      ...[...sessions.keys(), ...sessionBuilds.keys(), ...unsupported.keys(), ...failedBuilds.keys()].map(videoKeyOf),
+    ]);
   }
 
   function resetDirectHlsSessions(): void {
@@ -917,18 +1059,20 @@ export function createDownloadVideoDirectStreaming(dependencies: DownloadVideoDi
     sessions.clear();
     sessionBuilds.clear();
     unsupported.clear();
+    failedBuilds.clear();
     rangeRequests.cancelPending();
   }
 
   function invalidateDirectHlsSources(userId: number): void {
     const prefix = `${userId}:`;
-    for (const key of new Set([...sourceCache.keys(), ...sourceResolutions.keys(), ...sessions.keys(), ...sessionBuilds.keys(), ...unsupported.keys()])) {
-      if (key.startsWith(prefix)) invalidateDirectHlsSession(key.slice(prefix.length), userId);
+    for (const videoKey of trackedVideoKeys()) {
+      if (videoKey.startsWith(prefix)) invalidateDirectHlsSession(videoKey.slice(prefix.length), userId);
     }
   }
 
   return {
     getDirectHlsPlaylist,
+    getDirectOptions,
     getDirectHlsResource,
     hasDirectHlsSession,
     invalidateDirectHlsSession,

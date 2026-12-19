@@ -77,6 +77,31 @@ async function asLegacyPlaylistQualityArchive(bytes: Uint8Array): Promise<Uint8A
   return backup.createZip([...entries].map(([name, content]) => ({ name, bytes: content })));
 }
 
+async function asLegacyProfileSettingsArchive(bytes: Uint8Array): Promise<Uint8Array> {
+  const entries = backup.readPortableZip(bytes);
+  const manifest = JSON.parse(decoder.decode(entries.get("manifest.json")!));
+  for (const section of manifest.sections.filter((item: any) => item.id === "profile.settings")) {
+    const document = JSON.parse(decoder.decode(entries.get(section.path)!));
+    delete document.settings.ui_font;
+    delete document.settings.surface_material;
+    delete document.settings.surface_tint;
+    delete document.settings.surface_tint_strength;
+    delete document.settings.seasonal_theme;
+    delete document.settings.seasonal_particles;
+    delete document.settings.seasonal_logo;
+    delete document.settings.seasonal_theme_hidden;
+    delete document.settings.seasonal_theme_schedule;
+    const content = encoder.encode(`${JSON.stringify(document, null, 2)}\n`);
+    entries.set(section.path, content);
+    section.schemaVersion = 16;
+    section.bytes = content.byteLength;
+    const digestInput = content.buffer.slice(content.byteOffset, content.byteOffset + content.byteLength) as ArrayBuffer;
+    section.sha256 = [...new Uint8Array(await crypto.subtle.digest("SHA-256", digestInput))].map((value) => value.toString(16).padStart(2, "0")).join("");
+  }
+  entries.set("manifest.json", encoder.encode(`${JSON.stringify(manifest, null, 2)}\n`));
+  return backup.createZip([...entries].map(([name, content]) => ({ name, bytes: content })));
+}
+
 beforeAll(async () => {
   mkdirSync(avatarDir, { recursive: true });
   const avatar = await sharp({ create: { width: 900, height: 500, channels: 4, background: { r: 36, g: 118, b: 210, alpha: 1 } } }).png().toBuffer();
@@ -175,6 +200,16 @@ describe("portable backup classification and restore", () => {
     expect(archiveText).not.toContain("SHORT_CHECK_ATTEMPT_SENTINEL");
     expect(archiveText).not.toContain("SHORT_CHECK_NEXT_SENTINEL");
     expect(archiveText).not.toContain('"short_check_attempts"');
+  });
+
+  test("excludes the machine-bound YouTube traffic budget", async () => {
+    const sentinel = "YOUTUBE_TRAFFIC_STATE_SENTINEL";
+    db.prepare("INSERT INTO settings(key,value) VALUES('youtube_traffic_state',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+      .run(JSON.stringify({ rate: 7, ceiling: null, lastRefusalAt: null, buckets: [], events: [{ kind: sentinel }] }));
+    const zip = await backup.createPortableBackup({ preset: "full" });
+    const archiveText = [...backup.readPortableZip(zip).values()].map((bytes) => decoder.decode(bytes)).join("\n");
+    expect(archiveText).not.toContain(sentinel);
+    expect(archiveText).not.toContain("youtube_traffic_state");
   });
 
   test("registry contains no secret section", async () => {
@@ -366,7 +401,8 @@ describe("portable backup classification and restore", () => {
     setSetting("child_lock_enabled", "1");
     setSetting("child_lock_pin_hash", "CHILD-PIN-HASH-DO-NOT-EXPORT");
     setSetting("profile_admin_only_areas", '["settings","profiles"]');
-    db.prepare("UPDATE users SET oidc_subject = ?, is_admin = 1 WHERE id = 1").run("profile-identity-do-not-export@example.com");
+    db.prepare("UPDATE users SET oidc_subject = ?, oidc_issuer = ?, oidc_sub = ?, is_admin = 1 WHERE id = 1")
+      .run("profile-identity-do-not-export@example.com", "https://issuer-do-not-export.example", "BOUND-SUBJECT-DO-NOT-EXPORT");
     db.prepare("UPDATE channels SET feed_refresh_attempted_at = ?, feed_refresh_failures = ? WHERE channel_id = 'UCportable'")
       .run("2099-12-31 23:59:58", 987654321);
     db.prepare(`INSERT INTO channel_posts(post_id,channel_id,body,url) VALUES('cache-post-do-not-export','UCportable','COMMUNITY-CACHE-DO-NOT-EXPORT','https://youtube.com/post/cache-post-do-not-export')`).run();
@@ -389,6 +425,8 @@ describe("portable backup classification and restore", () => {
     expect(serialized).not.toContain("profile_admin_only_areas");
     expect(serialized).toContain('"appearance"');
     expect(serialized).not.toContain("profile-identity-do-not-export@example.com");
+    expect(serialized).not.toContain("issuer-do-not-export");
+    expect(serialized).not.toContain("BOUND-SUBJECT-DO-NOT-EXPORT");
     expect(serialized).not.toContain('"is_admin"');
     expect(serialized).not.toContain("2099-12-31 23:59:58");
     expect(serialized).not.toContain("987654321");
@@ -458,6 +496,29 @@ describe("portable backup classification and restore", () => {
     }
   });
 
+  test("exports only portable search-suggestion preferences and restores older payloads", async () => {
+    const adapter = plugins.PLUGIN_BACKUP_ADAPTERS.find((item) => item.id === "search-suggest" && item.scope === "profile");
+    if (!adapter) throw new Error("Search suggestions backup adapter is missing");
+    await plugins.setPluginSettings(1, "search-suggest", { suggestion_language: "ja", suggestion_limit: 8 });
+    const options = await backup.backupOptions();
+    const zip = await backup.createPortableBackup({ preset: "configuration", profiles: [options.profiles[0].id] });
+    const entries = backup.readPortableZip(zip);
+    const manifest: { sections: { id: string; path: string }[] } = JSON.parse(decoder.decode(entries.get("manifest.json")!));
+    const section = manifest.sections.find((item) => item.id === "profile.settings");
+    if (!section) throw new Error("Profile settings are missing from portable backup");
+    const document: { plugins: Record<string, { schemaVersion: number; payload: unknown }> } = JSON.parse(decoder.decode(entries.get(section.path)!));
+    expect(document.plugins["search-suggest"]).toEqual({ schemaVersion: 1, payload: { settings: { language: "ja", limit: 8 } } });
+    expect(JSON.stringify(document)).not.toContain("suggestqueries");
+    await plugins.setPluginSettings(1, "search-suggest", { suggestion_language: "en", suggestion_limit: 3 });
+    await adapter.restore(1, document.plugins["search-suggest"].payload);
+    expect((await plugins.getPluginSettings(1, "search-suggest")).settings).toMatchObject({ suggestion_language: "ja", suggestion_limit: 8 });
+    // An archive of this fork from before the wire names were shared.
+    await adapter.restore(1, { settings: { suggestion_language: "de", suggestion_limit: 4 } });
+    expect((await plugins.getPluginSettings(1, "search-suggest")).settings).toMatchObject({ suggestion_language: "de", suggestion_limit: 4 });
+    await adapter.restore(1, {});
+    expect((await plugins.getPluginSettings(1, "search-suggest")).settings).toMatchObject({ suggestion_language: "auto", suggestion_limit: 10 });
+  });
+
   test("restores downloads settings from backups created before downloads became a core feature", async () => {
     const options = await backup.backupOptions();
     const profile = options.profiles[0];
@@ -506,10 +567,17 @@ describe("portable backup classification and restore", () => {
     setUserSetting(1, "player_screenshot_filename", "{title}_{timestamp_ms}");
     setUserSetting(1, "enhance_frame_fps", "60");
     setUserSetting(1, "player_speed_options", '["2.3","2.75"]');
+    setUserSetting(1, "watch_autoplay_on_load", "1");
     setUserSetting(1, "feed_sort", "arrival");
     setUserSetting(1, "keep_watched_in_feed", "1");
     setUserSetting(1, "main_show_saved_for_later", "0");
+    setUserSetting(1, "feed_day_dividers", "1");
+    setUserSetting(1, "scheduled_progress_placement", "both");
+    setUserSetting(1, "watch_comments_limit", "500");
     setUserSetting(1, "youtube_title_language", "fr");
+    setUserSetting(1, "player_hl", "profile");
+    setUserSetting(1, "player_cc_lang", "fr");
+    db.prepare("UPDATE videos SET title='Titre traduit', uploader_title='Uploader title' WHERE video_id='portable001'").run();
     setUserSetting(1, "video_card_actions", "delay");
     const cardActionButtons = '{"version":1,"actions":[{"id":"playlist","hidden":false},{"id":"schedule","hidden":true},{"id":"download","hidden":false},{"id":"archive","hidden":false},{"id":"watched","hidden":false},{"id":"restore","hidden":false},{"id":"remove","hidden":false}]}';
     setUserSetting(1, "video_card_action_buttons", cardActionButtons);
@@ -524,6 +592,16 @@ describe("portable backup classification and restore", () => {
     setUserSetting(1, "channel_posts_tab", "1");
     setUserSetting(1, "watch_show_comments", "auto");
     setUserSetting(1, "channel_open_sync", "recent");
+    setUserSetting(1, "audio_track", "original");
+    setUserSetting(1, "ui_font", "Noto Sans JP");
+    setUserSetting(1, "surface_material", "nacre");
+    setUserSetting(1, "surface_tint", "#3EA6FF");
+    setUserSetting(1, "surface_tint_strength", "27");
+    setUserSetting(1, "seasonal_theme", "halloween");
+    setUserSetting(1, "seasonal_particles", "topbar");
+    setUserSetting(1, "seasonal_logo", "0");
+    setUserSetting(1, "seasonal_theme_hidden", '["rain","pride","bogus","rain"]');
+    setUserSetting(1, "seasonal_theme_schedule", '{"winter":{"from":"12-01","to":"02-29"},"bogus":null,"christmas":null,"easter":{"before":3,"after":99},"halloween":{"from":"13-40","to":"10-31"}}');
     db.prepare("INSERT INTO notification_preferences(user_id,kind,source_id,enabled) VALUES(1,'*','',1),(1,'playlist_video','PLportable',0),(1,'channel_video','UCportable',1),(1,'tag_rule','',1),(1,'tag_rule','4242',0)").run();
     await plugins.setPluginSettings(1, "notifications", { provider: "apprise" });
     await setSetting("plugin_notifications_apprise_server_url", "http://apprise-secret@apprise.portable:8000");
@@ -536,8 +614,8 @@ describe("portable backup classification and restore", () => {
     setSetting("profile_admin_only_areas", '["channels","plugins"]');
     setSetting("timezone", "Europe/London");
     const ruleUuid = crypto.randomUUID();
-    db.prepare(`INSERT INTO download_rules(portable_uuid,user_id,name,source_mode,channel_ids_json,include_keywords_json,exclude_keywords_json,backfill_mode)
-      VALUES(?, 1, 'Portable downloads', 'selected', '["UCportable"]', '["episode"]', '["trailer"]', 'all')`).run(ruleUuid);
+    db.prepare(`INSERT INTO download_rules(portable_uuid,user_id,name,source_mode,channel_ids_json,include_keywords_json,exclude_keywords_json,backfill_mode,min_duration_seconds,max_duration_seconds)
+      VALUES(?, 1, 'Portable downloads', 'selected', '["UCportable"]', '["episode"]', '["trailer"]', 'all', 300, 1800)`).run(ruleUuid);
     const playlistUuid = crypto.randomUUID();
     const playlist = db.prepare("INSERT INTO user_playlists(name,user_id,portable_uuid,offline_policy,download_quality) VALUES('Portable playlist',1,?,'keep','1080') RETURNING id").get(playlistUuid) as { id: number };
     db.prepare("INSERT INTO user_playlist_videos(playlist_id,video_id,added_at,position) VALUES(?,'portable001','2024-02-03 04:05:06',7)").run(playlist.id);
@@ -555,11 +633,30 @@ describe("portable backup classification and restore", () => {
     const exportedEntries = backup.readPortableZip(zip);
     const exportedManifest = JSON.parse(decoder.decode(exportedEntries.get("manifest.json")!));
     const profileSettingsSection = exportedManifest.sections.find((section: any) => section.id === "profile.settings");
-    expect(profileSettingsSection.schemaVersion).toBe(13);
+    expect(profileSettingsSection.schemaVersion).toBe(23);
     expect(JSON.parse(decoder.decode(exportedEntries.get(profileSettingsSection.path)!)).settings.watch_show_comments).toBe("auto");
+    expect(JSON.parse(decoder.decode(exportedEntries.get(profileSettingsSection.path)!)).settings.watch_autoplay_on_load).toBe("1");
     expect(JSON.parse(decoder.decode(exportedEntries.get(profileSettingsSection.path)!)).settings.keep_watched_in_feed).toBe("1");
     expect(JSON.parse(decoder.decode(exportedEntries.get(profileSettingsSection.path)!)).settings.main_show_saved_for_later).toBe("0");
+    expect(JSON.parse(decoder.decode(exportedEntries.get(profileSettingsSection.path)!)).settings.feed_day_dividers).toBe("1");
+    expect(JSON.parse(decoder.decode(exportedEntries.get(profileSettingsSection.path)!)).settings.scheduled_progress_placement).toBe("both");
+    expect(JSON.parse(decoder.decode(exportedEntries.get(profileSettingsSection.path)!)).settings.watch_comments_limit).toBe("500");
     expect(JSON.parse(decoder.decode(exportedEntries.get(profileSettingsSection.path)!)).settings.channel_open_sync).toBe("recent");
+    expect(JSON.parse(decoder.decode(exportedEntries.get(profileSettingsSection.path)!)).settings.audio_track).toBe("original");
+    expect(JSON.parse(decoder.decode(exportedEntries.get(profileSettingsSection.path)!)).settings.ui_font).toBe("Noto Sans JP");
+    expect(JSON.parse(decoder.decode(exportedEntries.get(profileSettingsSection.path)!)).settings.surface_material).toBe("nacre");
+    expect(JSON.parse(decoder.decode(exportedEntries.get(profileSettingsSection.path)!)).settings.surface_tint).toBe("#3ea6ff");
+    expect(JSON.parse(decoder.decode(exportedEntries.get(profileSettingsSection.path)!)).settings.surface_tint_strength).toBe("27");
+    expect(JSON.parse(decoder.decode(exportedEntries.get(profileSettingsSection.path)!)).settings.seasonal_theme).toBe("halloween");
+    expect(JSON.parse(decoder.decode(exportedEntries.get(profileSettingsSection.path)!)).settings.seasonal_particles).toBe("topbar");
+    expect(JSON.parse(decoder.decode(exportedEntries.get(profileSettingsSection.path)!)).settings.seasonal_logo).toBe("0");
+    expect(JSON.parse(decoder.decode(exportedEntries.get(profileSettingsSection.path)!)).settings.seasonal_theme_hidden).toBe('["pride","rain"]');
+    expect(JSON.parse(decoder.decode(exportedEntries.get(profileSettingsSection.path)!)).settings.seasonal_theme_schedule).toBe('{"christmas":null,"winter":{"from":"12-01","to":"02-29"}}');
+    expect(JSON.parse(decoder.decode(exportedEntries.get(profileSettingsSection.path)!)).settings.player_hl).toBe("profile");
+    expect(JSON.parse(decoder.decode(exportedEntries.get(profileSettingsSection.path)!)).settings.player_cc_lang).toBe("fr");
+    const videoSection = exportedManifest.sections.find((section: { id: string }) => section.id === "library.referenced-videos");
+    expect(videoSection.schemaVersion).toBe(2);
+    expect(decoder.decode(exportedEntries.get(videoSection.path)!)).toContain('"uploader_title":"Uploader title"');
     const followedSection = exportedManifest.sections.find((section: any) => section.id === "profile.followed-playlists");
     expect(followedSection.schemaVersion).toBe(4);
     expect(decoder.decode(exportedEntries.get(followedSection.path)!)).toContain('"offline_policy":"keep"');
@@ -576,10 +673,16 @@ describe("portable backup classification and restore", () => {
     setUserSetting(1, "player_screenshot_filename", "changed");
     setUserSetting(1, "enhance_frame_fps", "24");
     setUserSetting(1, "player_speed_options", "[]");
+    setUserSetting(1, "watch_autoplay_on_load", "0");
     setUserSetting(1, "feed_sort", "published");
     setUserSetting(1, "keep_watched_in_feed", "0");
     setUserSetting(1, "main_show_saved_for_later", "1");
+    setUserSetting(1, "feed_day_dividers", "0");
+    setUserSetting(1, "scheduled_progress_placement", "scheduled");
+    setUserSetting(1, "watch_comments_limit", "100");
     setUserSetting(1, "youtube_title_language", "profile");
+    setUserSetting(1, "player_hl", "en");
+    setUserSetting(1, "player_cc_lang", "en");
     setUserSetting(1, "video_card_actions", "hover");
     setUserSetting(1, "video_card_action_buttons", SETTING_DEFAULTS.video_card_action_buttons);
     setUserSetting(1, "video_card_swipe_devices", SETTING_DEFAULTS.video_card_swipe_devices);
@@ -591,11 +694,22 @@ describe("portable backup classification and restore", () => {
     setUserSetting(1, "channel_posts_tab", "0");
     setUserSetting(1, "watch_show_comments", "disabled");
     setUserSetting(1, "channel_open_sync", "off");
+    setUserSetting(1, "audio_track", "dubbed");
+    setUserSetting(1, "ui_font", "");
+    setUserSetting(1, "surface_material", "default");
+    setUserSetting(1, "surface_tint", "");
+    setUserSetting(1, "surface_tint_strength", "12");
+    setUserSetting(1, "seasonal_theme", "off");
+    setUserSetting(1, "seasonal_particles", "off");
+    setUserSetting(1, "seasonal_logo", "1");
+    setUserSetting(1, "seasonal_theme_hidden", "[]");
+    setUserSetting(1, "seasonal_theme_schedule", "{}");
     db.prepare("DELETE FROM download_settings WHERE user_id=1 AND key IN ('compatible_format','download_live_archives','prefetch_next_playlist_video','download_schedule_enabled','download_schedule_days','download_schedule_start','download_schedule_end')").run();
     db.prepare("UPDATE download_settings SET value='0' WHERE user_id=1 AND key='enabled'").run();
     await setSetting("downloads_output_template", "changed/{id}");
     setSetting("profile_admin_only_areas", "[]");
     setSetting("timezone", "UTC");
+    db.prepare("UPDATE videos SET uploader_title=NULL WHERE video_id='portable001'").run();
     db.prepare("DELETE FROM download_rules WHERE portable_uuid=?").run(ruleUuid);
     db.prepare("DELETE FROM user_playlists WHERE portable_uuid=?").run(playlistUuid);
     db.prepare("DELETE FROM social_posts WHERE id=?").run(socialPostId);
@@ -621,10 +735,17 @@ describe("portable backup classification and restore", () => {
     expect(getUserSetting(1, "player_screenshot_filename")).toBe("{title}_{timestamp_ms}");
     expect(getUserSetting(1, "enhance_frame_fps")).toBe("60");
     expect(getUserSetting(1, "player_speed_options")).toBe('["2.3","2.75"]');
+    expect(getUserSetting(1, "watch_autoplay_on_load")).toBe("1");
     expect(getUserSetting(1, "feed_sort")).toBe("arrival");
     expect(getUserSetting(1, "keep_watched_in_feed")).toBe("1");
     expect(getUserSetting(1, "main_show_saved_for_later")).toBe("0");
+    expect(getUserSetting(1, "feed_day_dividers")).toBe("1");
+    expect(getUserSetting(1, "scheduled_progress_placement")).toBe("both");
+    expect(getUserSetting(1, "watch_comments_limit")).toBe("500");
     expect(getUserSetting(1, "youtube_title_language")).toBe("fr");
+    expect(getUserSetting(1, "player_hl")).toBe("profile");
+    expect(getUserSetting(1, "player_cc_lang")).toBe("fr");
+    expect(db.prepare("SELECT title, uploader_title FROM videos WHERE video_id='portable001'").get()).toEqual({ title: "Titre traduit", uploader_title: "Uploader title" });
     expect(getUserSetting(1, "video_card_actions")).toBe("delay");
     expect(getUserSetting(1, "video_card_action_buttons")).toBe(videoCardActions.normalizeVideoCardActionConfig(cardActionButtons));
     expect(JSON.parse(getUserSetting(1, "video_card_action_buttons")!).actions[0]).toEqual({ id: "schedule", hidden: true });
@@ -637,6 +758,16 @@ describe("portable backup classification and restore", () => {
     expect(getUserSetting(1, "channel_posts_tab")).toBe("1");
     expect(getUserSetting(1, "watch_show_comments")).toBe("auto");
     expect(getUserSetting(1, "channel_open_sync")).toBe("recent");
+    expect(getUserSetting(1, "audio_track")).toBe("original");
+    expect(getUserSetting(1, "ui_font")).toBe("Noto Sans JP");
+    expect(getUserSetting(1, "surface_material")).toBe("nacre");
+    expect(getUserSetting(1, "surface_tint")).toBe("#3ea6ff");
+    expect(getUserSetting(1, "surface_tint_strength")).toBe("27");
+    expect(getUserSetting(1, "seasonal_theme")).toBe("halloween");
+    expect(getUserSetting(1, "seasonal_particles")).toBe("topbar");
+    expect(getUserSetting(1, "seasonal_logo")).toBe("0");
+    expect(getUserSetting(1, "seasonal_theme_hidden")).toBe('["pride","rain"]');
+    expect(getUserSetting(1, "seasonal_theme_schedule")).toBe('{"christmas":null,"winter":{"from":"12-01","to":"02-29"}}');
     // The local auto-tag rule id has no portable identity, so only the
     // category-wide `tag_rule` default comes back.
     expect(db.prepare("SELECT kind,source_id,enabled FROM notification_preferences WHERE user_id=1 ORDER BY kind,source_id").all()).toEqual([
@@ -670,7 +801,7 @@ describe("portable backup classification and restore", () => {
     expect((db.prepare("SELECT value FROM settings WHERE key='profile_admin_only_areas'").get() as { value: string }).value)
       .toBe("[]");
     expect(getSetting("timezone")).toBe("Europe/London");
-    expect(db.prepare("SELECT name, include_keywords_json, exclude_keywords_json FROM download_rules WHERE portable_uuid=?").get(ruleUuid)).toEqual({ name: "Portable downloads", include_keywords_json: '["episode"]', exclude_keywords_json: '["trailer"]' });
+    expect(db.prepare("SELECT name, include_keywords_json, exclude_keywords_json, min_duration_seconds, max_duration_seconds FROM download_rules WHERE portable_uuid=?").get(ruleUuid)).toEqual({ name: "Portable downloads", include_keywords_json: '["episode"]', exclude_keywords_json: '["trailer"]', min_duration_seconds: 300, max_duration_seconds: 1800 });
     expect((db.prepare("SELECT COUNT(*) AS n FROM download_rules WHERE portable_uuid=?").get(ruleUuid) as { n: number }).n).toBe(1);
     expect(db.prepare(`SELECT upv.added_at,upv.position FROM user_playlist_videos upv
       JOIN user_playlists up ON up.id=upv.playlist_id WHERE up.portable_uuid=? AND upv.video_id='portable001'`).get(playlistUuid))
@@ -696,11 +827,50 @@ describe("portable backup classification and restore", () => {
     await backup.commitPortableRestore(1, legacyPlaylistAnalysis.sessionId, legacyPlaylistPlan.planRevision);
     expect(db.prepare("SELECT download_quality FROM user_playlists WHERE portable_uuid=?").get(playlistUuid)).toEqual({ download_quality: "480" });
     expect(db.prepare("SELECT download_quality FROM user_followed_playlists WHERE user_id=1 AND playlist_id='PLportable'").get()).toEqual({ download_quality: "1440" });
+    const legacySettingsZip = await asLegacyProfileSettingsArchive(zip);
+    setUserSetting(1, "ui_font", "Inter");
+    setUserSetting(1, "surface_material", "onyx");
+    setUserSetting(1, "surface_tint", "#ff0000");
+    setUserSetting(1, "surface_tint_strength", "33");
+    setUserSetting(1, "seasonal_theme", "valentines");
+    setUserSetting(1, "seasonal_particles", "topbar");
+    setUserSetting(1, "seasonal_logo", "0");
+    setUserSetting(1, "seasonal_theme_hidden", '["rain"]');
+    setUserSetting(1, "seasonal_theme_schedule", '{"space":null}');
+    for (const strategy of ["merge", "replace"] as const) {
+      const legacyAnalysis = await backup.analyzePortableBackup(1, legacySettingsZip);
+      const legacyPlan = await backup.planPortableRestore(1, legacyAnalysis.sessionId, { mappings, sections: ["profile.settings"], strategy });
+      await backup.commitPortableRestore(1, legacyAnalysis.sessionId, legacyPlan.planRevision);
+      expect(getUserSetting(1, "ui_font")).toBe(strategy === "merge" ? "Inter" : SETTING_DEFAULTS.ui_font);
+      expect(getUserSetting(1, "surface_material")).toBe(strategy === "merge" ? "onyx" : "default");
+      expect(getUserSetting(1, "surface_tint")).toBe(strategy === "merge" ? "#ff0000" : "");
+      expect(getUserSetting(1, "surface_tint_strength")).toBe(strategy === "merge" ? "33" : "12");
+      expect(getUserSetting(1, "seasonal_theme")).toBe(strategy === "merge" ? "valentines" : SETTING_DEFAULTS.seasonal_theme);
+      expect(getUserSetting(1, "seasonal_particles")).toBe(strategy === "merge" ? "topbar" : SETTING_DEFAULTS.seasonal_particles);
+      expect(getUserSetting(1, "seasonal_logo")).toBe(strategy === "merge" ? "0" : SETTING_DEFAULTS.seasonal_logo);
+      expect(getUserSetting(1, "seasonal_theme_hidden")).toBe(strategy === "merge" ? '["rain"]' : SETTING_DEFAULTS.seasonal_theme_hidden);
+      expect(getUserSetting(1, "seasonal_theme_schedule")).toBe(strategy === "merge" ? '{"space":null}' : SETTING_DEFAULTS.seasonal_theme_schedule);
+    }
     const restoredAvatar = (db.prepare("SELECT avatar FROM users WHERE id=1").get() as { avatar: string }).avatar;
     expect(restoredAvatar).toContain("1.webp:optimized-webp-v1:");
     expect(existsSync(resolve(avatarDir, "1.png"))).toBe(false);
     const restoredMetadata = await sharp(resolve(avatarDir, "1.webp")).metadata();
     expect({ format: restoredMetadata.format, width: restoredMetadata.width, height: restoredMetadata.height }).toEqual({ format: "webp", width: 256, height: 256 });
+  });
+  test("a video stored before uploader_title existed keeps its original title through a round trip", async () => {
+    const profile = (await backup.backupOptions()).profiles[0];
+    db.prepare("UPDATE videos SET title='Titre traduit', uploader_title=NULL, title_original='Legacy original' WHERE video_id='portable001'").run();
+    const zip = await backup.createPortableBackup({ preset: "full", profiles: [profile.id] });
+    const entries = backup.readPortableZip(zip);
+    const manifest = JSON.parse(decoder.decode(entries.get("manifest.json")!));
+    const section = manifest.sections.find((s: { id: string }) => s.id === "library.referenced-videos");
+    expect(decoder.decode(entries.get(section.path)!)).toContain('"uploader_title":"Legacy original"');
+    db.prepare("UPDATE videos SET uploader_title=NULL, title_original=NULL WHERE video_id='portable001'").run();
+    const analyzed = await backup.analyzePortableBackup(1, zip);
+    const mappings = { [profile.id]: { action: "merge" as const, targetProfileId: 1 } };
+    const plan = await backup.planPortableRestore(1, analyzed.sessionId, { mappings, sections: analyzed.manifest.sections.map((s) => s.id), strategy: "merge" });
+    await backup.commitPortableRestore(1, analyzed.sessionId, plan.planRevision);
+    expect(db.prepare("SELECT title, uploader_title FROM videos WHERE video_id='portable001'").get()).toEqual({ title: "Titre traduit", uploader_title: "Legacy original" });
   });
 });
 }

@@ -3,11 +3,12 @@ import { streamSSE } from "hono/streaming";
 import { appEventVisibleToUser, publishAppEvent, subscribeToAppEvents } from "../appEvents";
 import { database } from "../database";
 import { log, readRecentLogs, subscribeToLogs } from "../logger";
-import { checkLatestRelease } from "../updates";
+import { checkLatestRelease, pendingSecurityUpdate } from "../updates";
 import { COMMIT, VERSION } from "../version";
 import { refreshAll } from "../refresher";
 import { currentClusterStatus } from "../clusterRuntime";
 import { databaseConfig } from "../database";
+import { youtubeTraffic } from "../youtubeTraffic";
 
 type ApiEnvironment = { Variables: { userId: number; sessionAdmin?: boolean; profileAdmin?: boolean } };
 type Api = Hono<ApiEnvironment>;
@@ -24,6 +25,11 @@ export function registerSystemRoutes(
 api.get("/config", (c) => {
   return c.json({ app_url: process.env.APP_URL ?? "" });
 });
+
+// How the adaptive YouTube budget behaves on this instance (one egress address).
+api.get("/youtube/traffic", (c) => isAdmin(c)
+  ? c.json(youtubeTraffic.snapshot())
+  : c.json({ error: "admin only" }, 403));
 
 api.get("/events", (c) => {
   c.header("X-Accel-Buffering", "no");
@@ -118,6 +124,12 @@ api.post("/updates/check", async (c) => {
     log.warn("updates.manual_check_failed", { error: error instanceof Error ? error.message : String(error) });
     return c.json({ error: "GitHub update check failed" }, 502);
   }
+});
+
+api.get("/updates/security", async (c) => {
+  if (!isAdmin(c)) return c.json({ error: "admin only" }, 403);
+  const release = await pendingSecurityUpdate(currentUserId(c));
+  return c.json({ release: release && { version: release.version, name: release.name, url: release.url } });
 });
 
 api.get("/notifications", async (c) => {

@@ -1,6 +1,5 @@
 import type { Context, Hono } from "hono";
 import { database } from "../database";
-import { log } from "../logger";
 import { childLocalOnly, finishWatchClock, isChildUser, recordWatchTick, startWatchClock } from "../childTime";
 import { computeShowFrom } from "../scheduleTime";
 import { recordSchedulingSignal } from "../contentSignals";
@@ -19,7 +18,7 @@ const BUCKETS = ["today", "tonight", "tomorrow", "tomorrow_evening", "weekend"];
 api.post("/videos/:id/queue", async (c) => {
   const uid = currentUserId(c);
   const id = c.req.param("id");
-  const { bucket } = await c.req.json();
+  const { bucket } = await c.req.json<Record<string, any>>();
   if (!BUCKETS.includes(bucket)) return c.json({ error: "invalid bucket" }, 400);
   if (!await videoExistsStmt.get(id)) {
     if (childLocalOnly(uid)) return c.json({ error: "restricted" }, 403);
@@ -102,16 +101,18 @@ api.post("/videos/:id/dequeue", async (c) => {
 api.post("/videos/:id/watch", async (c) => {
   const uid = currentUserId(c);
   const id = c.req.param("id");
-  // A visit can only be recorded against a video the library has. Asked about
-  // one it does not, this used to answer ok and write nothing — so a video
-  // opened from search, whose import had not finished yet, kept its position
-  // and never got the history row that "Continue watching" joins on. Saying
-  // which of the two happened is what makes the next one findable.
   if (!await videoExistsStmt.get(id)) {
-    log.info("history.visit_unrecorded", { videoId: id, userId: uid, reason: "no_library_row" });
-    return c.json({ ok: true, recorded: false });
+    // Search and live results are not in the library until something needs them.
+    // A visit with no row to attach to must not be reported as recorded.
+    if (childLocalOnly(uid)) return c.json({ error: "restricted" }, 403);
+    try {
+      await ensureOnDemandVideo(id, uid);
+    } catch (error) {
+      if (error instanceof OnDemandVideoImportError) return c.json({ error: error.message }, error.status);
+      throw error;
+    }
   }
-  const body = await c.req.json().catch(() => ({})) as { playback_context?: unknown };
+  const body = await c.req.json<Record<string, any>>().catch((): Record<string, any> => ({})) as { playback_context?: unknown };
   if (body.playback_context !== undefined) await savePlaybackContext(uid, id, body.playback_context);
   await database.prepare("INSERT INTO history (video_id, user_id) VALUES (?, ?)").run(id, uid);
   await startWatchClock(uid, id);
@@ -211,7 +212,7 @@ api.delete("/videos/:id/progress", async (c) => {
 
 api.post("/videos/:id/tags", async (c) => {
   const uid = currentUserId(c);
-  const { tag_id } = await c.req.json();
+  const { tag_id } = await c.req.json<Record<string, any>>();
   // Only allow tagging with a tag the active profile owns.
   if (!await database.prepare("SELECT 1 FROM tags WHERE id = ? AND user_id = ?").get(tag_id, uid)) {
     return c.json({ error: "tag not found" }, 404);
@@ -226,9 +227,13 @@ api.post("/videos/:id/tags", async (c) => {
 
 api.delete("/videos/:id/tags/:tagId", async (c) => {
   const uid = currentUserId(c);
+  const tagId = c.req.param("tagId");
+  if (!await database.prepare("SELECT 1 FROM tags WHERE id = ? AND user_id = ?").get(tagId, uid)) {
+    return c.json({ error: "tag not found" }, 404);
+  }
   await database.prepare("DELETE FROM video_tags WHERE video_id = ? AND tag_id = ?").run(
     c.req.param("id"),
-    c.req.param("tagId")
+    tagId
   );
   refreshDiscoveryInBackground(uid);
   return c.json({ ok: true });

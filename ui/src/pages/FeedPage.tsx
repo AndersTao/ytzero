@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import "./FeedPage.css";
 import { emit, subscribe } from "../events";
 import { Link, useNavigate } from "react-router-dom";
@@ -18,16 +18,31 @@ import { useHScroll } from "../useHScroll";
 import { keepsCard, videoAfterFeedback, WATCHED_FEEDBACK, type CardFeedback } from "../videoCardKeep";
 import { VideoGridSkeleton } from "../components/LoadingState";
 import { GRID_SIZES, persistGridSize, readGridSize, type GridSize } from "../gridSize";
-import { Button, ButtonLink, Divider, EmptyState, IconButton, RevealRegion, SectionHeader } from "../components/ui";
-import { FEED_DAYS, feedDays, feedWeekday } from "../feedDays";
+import { Button, ButtonLink, Divider, EmptyState, IconButton, RevealRegion } from "../components/ui";
 import { parseAppTimestamp } from "../dateTime";
 import type { PlaybackQueueContext, PlayVideo } from "../playbackQueue";
 import { filterChannelsByTags } from "./feedChannelFilter";
 import { videoFromDailymotion } from "../dailymotionCards";
 import { mergeByRank, providerPath, type SearchProviderDescription } from "../searchProviderTypes";
+import { feedVideosAfterFeedback, shelfVideosAfterFeedback } from "./feedCardFeedback";
+import { groupFeedByDay } from "./feedDayGroups";
+import type { ScheduledProgressPlacement } from "../../../shared/scheduledProgressPlacement";
 
 type AvatarChannel = Channel & { watch_count?: number; is_live?: number };
+
+/**
+ * Last Scheduled and Continue watching shelves seen in this app session. Returning to the feed
+ * shows them at once while a fresh request runs in the background. Switching profiles reloads
+ * the app, so the cache never carries one profile's shelves into another.
+ */
+const shelfCache: { queued: Video[] | null; inProgress: Video[] | null } = { queued: null, inProgress: null };
 type FeedSort = "published" | "arrival";
+
+const FEED_WEEKDAY_KEYS = [
+  "feedDayWeekday0", "feedDayWeekday1", "feedDayWeekday2", "feedDayWeekday3",
+  "feedDayWeekday4", "feedDayWeekday5", "feedDayWeekday6",
+] as const;
+const FEED_DAY_KEYS = { today: "feedDayToday", yesterday: "feedDayYesterday", beforeYesterday: "feedDayBeforeYesterday", earlier: "feedDayEarlier" } as const;
 
 function FeedOnboarding() {
   const { t } = useI18n();
@@ -108,20 +123,26 @@ export default function FeedPage({
   showToast,
   feedSort,
   keepWatchedInFeed,
+  feedDayDividers,
+  scheduledProgressPlacement,
   showTopChannels,
 }: {
   onPlay: PlayVideo;
   showToast: (m: string) => void;
   feedSort: FeedSort;
   keepWatchedInFeed: boolean;
+  feedDayDividers: boolean;
+  scheduledProgressPlacement: ScheduledProgressPlacement;
   showTopChannels: boolean;
 }) {
-  const { t, locale, timeZone } = useI18n();
+  const { t, timeZone } = useI18n();
   useDocumentTitle();
   const [videos, setVideos] = useState<Video[]>([]);
-  const [queued, setQueued] = useState<Video[]>([]);
+  const [queued, setQueued] = useState<Video[]>(() => shelfCache.queued ?? []);
+  const [inProgress, setInProgress] = useState<Video[]>(() => shelfCache.inProgress ?? []);
+  useEffect(() => { shelfCache.queued = queued; }, [queued]);
+  useEffect(() => { shelfCache.inProgress = inProgress; }, [inProgress]);
   const navigate = useNavigate();
-  const [inProgress, setInProgress] = useState<Video[]>([]);
   /*
    * Dailymotion's own, kept beside rather than inside.
    *
@@ -155,6 +176,8 @@ export default function FeedPage({
   // lighter nudge instead of being told to start from zero.
   const [instanceHasData, setInstanceHasData] = useState<boolean | null>(null);
   const [enteringFeedVideoId, setEnteringFeedVideoId] = useState<string | null>(null);
+  // Order of each card in the batch the last infinite-scroll page appended; those cards fade in.
+  const [appearingOrder, setAppearingOrder] = useState<ReadonlyMap<string, number>>(() => new Map());
   const loadMoreRef = useRef<HTMLButtonElement>(null);
   const enteringFeedTimerRef = useRef<number | null>(null);
   const inProgressScroll = useHScroll();
@@ -205,18 +228,22 @@ export default function FeedPage({
     if (enteringFeedTimerRef.current !== null) window.clearTimeout(enteringFeedTimerRef.current);
   }, []);
 
+  const cardFeedbackRef = useRef(new Map<string, CardFeedback>());
+
   const load = useCallback(async (requestedPage = page) => {
     if (requestedPage === 0) setLoading(true);
     else setLoadingMore(true);
     try {
       const feed = await api.feed({ tags: selectedTags, page: requestedPage, show_all: showAll, sort: feedSort });
-      setVideos((prev) => (requestedPage === 0 ? feed.videos : [...prev, ...feed.videos]));
+      const rows = feedVideosAfterFeedback(feed.videos, cardFeedbackRef.current, keepWatchedInFeed);
+      setVideos((prev) => (requestedPage === 0 ? rows : [...prev, ...rows]));
+      setAppearingOrder(requestedPage === 0 ? new Map() : new Map(rows.map((video, index) => [video.video_id, index])));
       setHasMore(feed.videos.length === 40);
       setLoading(false);
     } finally {
       setLoadingMore(false);
     }
-  }, [selectedTags, page, showAll, feedSort]);
+  }, [selectedTags, page, showAll, feedSort, keepWatchedInFeed]);
 
   useEffect(() => {
     load().catch(console.error);
@@ -226,10 +253,10 @@ export default function FeedPage({
     api.tags().then((r) => setTags(r.tags)).catch(console.error), []);
 
   const loadQueued = useCallback(() =>
-    api.watchlist().then((r) => setQueued(r.videos)).catch(console.error), []);
+    api.watchlist().then((r) => setQueued(shelfVideosAfterFeedback(r.videos, cardFeedbackRef.current))).catch(console.error), []);
 
   const loadInProgress = useCallback(() =>
-    api.inProgress().then((r) => setInProgress(r.videos.filter((video) => !isShort(video)))).catch(console.error), []);
+    api.inProgress().then((r) => setInProgress(shelfVideosAfterFeedback(r.videos, cardFeedbackRef.current).filter((video) => video.is_short !== 1))).catch(console.error), []);
 
   const loadDailymotionInProgress = useCallback(async () => {
     try {
@@ -256,8 +283,8 @@ export default function FeedPage({
 
   const loadSubscriptionState = useCallback(() => {
     setSubscriptionStateLoading(true);
-    return api.channels().then((r) => {
-      setHasSubscriptions(r.channels.some((channel) => channel.followed !== 0));
+    return api.subscriptionState().then((r) => {
+      setHasSubscriptions(r.has_subscriptions);
       setInstanceHasData(r.instance_has_data);
       setSubscriptionStateLoading(false);
     }).catch(console.error);
@@ -301,12 +328,19 @@ export default function FeedPage({
   const toggleShowAll = () => {
     setLoading(true);
     setPage(0);
-    setShowAll((s) => {
-      const next = !s;
-      if (next) sessionStorage.setItem("feedShowAll", "1");
-      else sessionStorage.removeItem("feedShowAll");
-      return next;
-    });
+    const next = !showAll;
+    setShowAll(next);
+    if (next) sessionStorage.setItem("feedShowAll", "1");
+    else {
+      sessionStorage.removeItem("feedShowAll");
+      // Hidden tags are only offered while everything is shown; a selection left on one would filter invisibly.
+      const hiddenIds = new Set(tags.filter((tag) => tag.hidden_from_filters).map((tag) => tag.id));
+      const visibleSelection = selectedTags.filter((id) => !hiddenIds.has(id));
+      if (visibleSelection.length !== selectedTags.length) {
+        setSelectedTags(visibleSelection);
+        sessionStorage.setItem("feedTags", JSON.stringify(visibleSelection));
+      }
+    }
   };
 
   const clearTags = () => {
@@ -360,17 +394,14 @@ export default function FeedPage({
 
   useEffect(() => subscribe("feed-view-reload-requested", () => { void reloadView(); }), [reloadView]);
 
-  const reload = () => {
-    setLoading(true);
-    setPage(0);
-    load(0).catch(console.error);
-    loadQueued();
-    loadInProgress();
-  };
-
   // A profile that keeps watched videos in the feed sees the card stay in place, marked watched,
   // with the full progress bar the watched appearance setting already draws.
   const handleFeedCardChanged = (videoId?: string, feedback?: CardFeedback) => {
+    if (videoId && feedback) {
+      cardFeedbackRef.current.set(videoId, feedback);
+      setQueued((current) => current.filter((video) => video.video_id !== videoId));
+      setInProgress((current) => current.filter((video) => video.video_id !== videoId));
+    }
     if (videoId && feedback && keepWatchedInFeed && keepsCard(WATCHED_FEEDBACK, feedback)) {
       setVideos((current) => current.map((video) => video.video_id === videoId
         ? videoAfterFeedback(video, feedback)
@@ -384,6 +415,9 @@ export default function FeedPage({
 
   const handleInProgressChanged = (videoId?: string, feedback?: CardFeedback) => {
     if (!videoId) return;
+    if (feedback) cardFeedbackRef.current.set(videoId, feedback);
+    setInProgress((current) => current.filter((video) => video.video_id !== videoId));
+    setQueued((current) => current.filter((video) => video.video_id !== videoId));
     loadQueued();
 
     // Both finishing and un-finishing a video take it out of Continue watching. It returns to the
@@ -401,21 +435,30 @@ export default function FeedPage({
         ? videoAfterFeedback(video, returningFeedback)
         : video));
       setEnteringFeedVideoId(videoId);
-      setInProgress(result.videos.filter((video) => !isShort(video)));
+      setInProgress(shelfVideosAfterFeedback(result.videos, cardFeedbackRef.current).filter((video) => video.is_short !== 1));
       if (enteringFeedTimerRef.current !== null) window.clearTimeout(enteringFeedTimerRef.current);
       enteringFeedTimerRef.current = window.setTimeout(() => setEnteringFeedVideoId(null), 800);
     }).catch(console.error);
   };
 
-  // Time-based queued sections — only show videos that have unlocked.
+  // Time-based queued sections — only show videos that have unlocked. A started one moves to
+  // Continue watching instead when the profile lists it there only.
   const now = new Date();
+  const startedIds = scheduledProgressPlacement === "continue" ? new Set(inProgress.map((video) => video.video_id)) : null;
   const dueQueuedVideos = queued
-    .filter((v) => v.bucket && (!v.show_from || parseAppTimestamp(v.show_from) <= now))
+    .filter((v) => v.bucket && (!v.show_from || parseAppTimestamp(v.show_from) <= now) && !startedIds?.has(v.video_id))
     .sort((a, b) => {
       const bucketDiff = BUCKET_ORDER.indexOf(a.bucket!) - BUCKET_ORDER.indexOf(b.bucket!);
       if (bucketDiff !== 0) return bucketDiff;
       return parseAppTimestamp(a.show_from ?? 0).getTime() - parseAppTimestamp(b.show_from ?? 0).getTime();
     });
+  // A profile requesting a chronological feed keeps partially watched videos
+  // in their original position too. The Continue shelf still shows anything
+  // outside the loaded feed (for example an external video or a later page).
+  const feedIds = new Set(videos.map((video) => video.video_id));
+  const continueVideos = keepWatchedInFeed
+    ? inProgress.filter((video) => !feedIds.has(video.video_id))
+    : inProgress;
   /*
    * One shelf, two origins, merged by rank.
    *
@@ -425,16 +468,32 @@ export default function FeedPage({
    * head of the shelf for being somebody's.
    */
   const resumable = mergeByRank([
-    inProgress.map((video) => ({ video, provider: null as SearchProviderDescription | null })),
+    continueVideos.map((video) => ({ video, provider: null as SearchProviderDescription | null })),
     dailymotionInProgress.map((video) => ({ video, provider: dailymotionProvider })),
   ]);
-  const inProgressIds = new Set(inProgress.map((video) => video.video_id));
+  const inProgressIds = new Set(continueVideos.map((video) => video.video_id));
   const feedVideos = videos.filter((video) => !inProgressIds.has(video.video_id));
   const showQueuedSection = dueQueuedVideos.length > 0 && selectedTags.length === 0;
   const hasFilterOnlyTags = tags.some((tag) => tag.filter_only === 1);
-  const showFeedPreludeDivider = resumable.length > 0 || showQueuedSection || savedForLaterCount > 0;
+  const feedDayGroups = feedDayDividers
+    ? groupFeedByDay(feedVideos, (video) => feedSort === "arrival" ? video.found_at : video.published_at, new Date(), timeZone)
+    : null;
+  // A labelled day divider already separates the prelude shelves from the feed.
+  const showFeedPreludeDivider = (resumable.length > 0 || showQueuedSection || savedForLaterCount > 0) && !feedDayGroups?.length;
   const inProgressQueue: PlaybackQueueContext = { version: 1, kind: "in-progress" };
   const dueQueuedQueue: PlaybackQueueContext = { version: 1, kind: "watchlist", sort: "schedule", dueOnly: true };
+  const renderFeedCard = (v: Video) => (
+    <VideoCard
+      key={v.video_id}
+      video={v}
+      onPlay={handleFeedPlay}
+      onChanged={handleFeedCardChanged}
+      keepAfter={keepWatchedInFeed ? WATCHED_FEEDBACK : undefined}
+      entering={v.video_id === enteringFeedVideoId}
+      appearOrder={appearingOrder.get(v.video_id)}
+      showFoundTime={feedSort === "arrival"}
+    />
+  );
 
   if (!loading && !subscriptionStateLoading && instanceHasData === false) {
     return (
@@ -452,7 +511,7 @@ export default function FeedPage({
       <ChildDownloadRequestBanner />
       <div className="toolbar" ref={hScrollWrapRef}>
         <TagFilterBar
-          tags={tags.filter((t) => !t.hidden_from_filters)}
+          tags={showAll ? tags : tags.filter((t) => !t.hidden_from_filters)}
           selected={selectedTags}
           onToggle={toggleTag}
           onClearAll={clearTags}
@@ -549,7 +608,7 @@ export default function FeedPage({
             >
               {dueQueuedVideos.map((v) => (
                 <div key={v.video_id} className="h-scroll-card" style={{ width: hCardWidth }}>
-                  <VideoCard video={v} onPlay={(video) => onPlay(video, dueQueuedQueue)} onChanged={reload} />
+                  <VideoCard video={v} onPlay={(video) => onPlay(video, dueQueuedQueue)} onChanged={handleFeedCardChanged} />
                 </div>
               ))}
             </div>
@@ -600,28 +659,14 @@ export default function FeedPage({
         )
       ) : (
         <>
-          {/* One heading per day the feed is sorted on: today, the six days before, older. */}
-          {feedDays(feedVideos, feedSort, timeZone).map((day) => (
-            <section key={day.daysAgo} className="feed-day-section">
-              <SectionHeader
-                level={3}
-                title={day.daysAgo === 0 ? t("historyToday") : day.daysAgo >= FEED_DAYS ? t("feedOlder") : feedWeekday(day.daysAgo, locale, timeZone)}
-              />
-              <div className={`video-grid video-grid--${gridSize}`}>
-                {day.videos.map((v) => (
-                  <VideoCard
-                    key={v.video_id}
-                    video={v}
-                    onPlay={handleFeedPlay}
-                    onChanged={handleFeedCardChanged}
-                    keepAfter={keepWatchedInFeed ? WATCHED_FEEDBACK : undefined}
-                    entering={v.video_id === enteringFeedVideoId}
-                    showFoundTime={feedSort === "arrival"}
-                  />
-                ))}
-              </div>
-            </section>
-          ))}
+          {feedDayGroups ? feedDayGroups.map((group) => (
+            <Fragment key={group.key}>
+              <Divider label={t(group.label.kind === "weekday" ? FEED_WEEKDAY_KEYS[group.label.weekday] : FEED_DAY_KEYS[group.label.kind])} />
+              <div className={`video-grid video-grid--${gridSize}`}>{group.items.map(renderFeedCard)}</div>
+            </Fragment>
+          )) : (
+            <div className={`video-grid video-grid--${gridSize}`}>{feedVideos.map(renderFeedCard)}</div>
+          )}
           {loadingMore && <VideoGridSkeleton count={4} gridSize={gridSize} />}
           {hasMore && !loadingMore && (
             <div className="load-more">

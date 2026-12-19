@@ -72,8 +72,8 @@ export async function checkVideoAvailability(
  * oEmbed never translates: it answers with what the uploader wrote. The row's
  * `title` may not be that at all — a library kept in French lists a Japanese
  * video under the French title YouTube shows a French reader — so the question
- * "has this upload been renamed?" is asked of `title_original`, and of nothing
- * else. Asked of `title`, the answer is yes for every translated video, every
+ * "has this upload been renamed?" is asked of the uploader's title (`uploader_title`, or `title_original` on rows
+ * stored before that column existed), and of nothing else. Asked of `title`, the answer is yes for every translated video, every
  * day, and the translation is written over within the hour.
  *
  * A row from before that column existed has nothing to compare against, so the
@@ -81,11 +81,11 @@ export async function checkVideoAvailability(
  * is bookkeeping rather than a rename, and `retitled` says so.
  */
 export function titleUpdateFor(
-  row: { title: string; title_original?: string | null },
+  row: { title: string; uploader_title?: string | null; title_original?: string | null },
   uploaded: string | null,
 ): { write: string; retitled: boolean } | null {
   if (!uploaded) return null;
-  if ((row.title_original ?? "") === uploaded) return null;
+  if ((row.uploader_title ?? row.title_original ?? "") === uploaded) return null;
   return { write: uploaded, retitled: row.title !== uploaded };
 }
 
@@ -105,15 +105,15 @@ export async function availabilityCandidates(
   channelId: string,
   remotelySeenVideoIds: ReadonlySet<string>,
   options: { force?: boolean } = {},
-): Promise<{ video_id: string; title: string; title_original: string | null }[]> {
+): Promise<{ video_id: string; title: string; uploader_title: string | null }[]> {
   const dueFilter = options.force ? "" : AVAILABILITY_DUE;
   const rows = await database.prepare(`
-    SELECT video_id, title, title_original FROM videos
+    SELECT video_id, title, COALESCE(uploader_title, title_original) AS uploader_title FROM videos
     WHERE channel_id = ? AND is_private = 0 AND is_unavailable = 0
       ${dueFilter}
     ORDER BY COALESCE(published_at, created_at) DESC, video_id DESC
     LIMIT ?
-  `).all(channelId, AVAILABILITY_CANDIDATE_SCAN) as { video_id: string; title: string; title_original: string | null }[];
+  `).all(channelId, AVAILABILITY_CANDIDATE_SCAN) as { video_id: string; title: string; uploader_title: string | null }[];
   return rows
     .filter((row) => !remotelySeenVideoIds.has(row.video_id))
     .slice(0, AVAILABILITY_CHECK_LIMIT);
@@ -122,8 +122,9 @@ export async function availabilityCandidates(
 export async function syncChannelVideoAvailability(
   channelId: string,
   remotelySeenVideoIds: ReadonlySet<string>,
-  options: { force?: boolean } = {},
+  options: { force?: boolean; check?: typeof checkVideoAvailability } = {},
 ): Promise<ChannelAvailabilitySyncResult> {
+  const check = options.check ?? checkVideoAvailability;
   const candidates = await availabilityCandidates(channelId, remotelySeenVideoIds, options);
   const markChecked = database.prepare("UPDATE videos SET availability_checked_at = datetime('now') WHERE video_id = ?");
   const markPrivate = database.prepare(`
@@ -143,14 +144,14 @@ export async function syncChannelVideoAvailability(
     WHERE video_id = ? AND status != 'done'
   `);
   // Both columns at once: see titleUpdateFor for which is being answered.
-  const rememberTitle = refilteringWrites(database.prepare("UPDATE videos SET title = ?, title_original = ? WHERE video_id = ?"), 2);
+  const rememberTitle = refilteringWrites(database.prepare("UPDATE videos SET title = ?, uploader_title = ?, title_original = ? WHERE video_id = ?"), 3);
   const result: ChannelAvailabilitySyncResult = {
     checked: 0, deleted: 0, private: 0, retitled: 0, failed: 0, rateLimited: false, skipped: 0,
   };
 
   for (const row of candidates) {
     try {
-      const answer = await checkVideoAvailability(row.video_id);
+      const answer = await check(row.video_id);
       result.checked++;
       if (answer.check === "deleted") {
         await markDeleted.run(row.video_id);
@@ -166,7 +167,7 @@ export async function syncChannelVideoAvailability(
         await markChecked.run(row.video_id);
         const update = titleUpdateFor(row, answer.title);
         if (update) {
-          await rememberTitle.run(update.write, update.write, row.video_id);
+          await rememberTitle.run(update.write, update.write, update.write, row.video_id);
           if (update.retitled) {
             result.retitled++;
             log.info("video.title_corrected", { videoId: row.video_id, channelId, title: update.write });

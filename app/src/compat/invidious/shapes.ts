@@ -1,18 +1,15 @@
-import { durationSeconds } from "../../shortClassification";
-import { relativePublishedAt, type PublishedAgo, type SearchResult, type ChannelSearchResult } from "../../youtube";
+import { parseVideoDurationSeconds as durationSeconds } from "../../shortClassification";
+import { relativePublishedAt, type ChannelSearchResult, type PublishedAgo, type SearchResult } from "../../youtube";
+import type { VideoComment } from "../../youtubeComments";
 
 /**
- * Turning what this server knows into the documents Invidious clients decode.
+ * The documents Invidious clients decode.
  *
- * Pure on purpose: every function here takes plain values and returns plain
- * values, so the shapes a client depends on can be asserted without a database,
- * a network, or a running server. The route handlers stay a lookup and a call.
- *
- * Two fields decide whether a client works at all. `lengthSeconds` is not
- * optional in Yattee's model, and one video missing it fails the decode of the
- * whole list it arrived in — so it is always a number, zero when genuinely
- * unknown. `authorId` is likewise required, and empty rather than absent for a
- * result whose channel we were not told.
+ * Pure on purpose: plain values in, plain values out, so the shapes a client
+ * depends on are asserted without a database, network or server. Two fields
+ * decide whether a client works at all. `lengthSeconds` is required by Yattee's
+ * model — one video without it fails the decode of the whole list — so it is
+ * always a number (zero when unknown). `authorId` is likewise always a string.
  */
 
 export interface InvidiousThumbnail {
@@ -22,7 +19,7 @@ export interface InvidiousThumbnail {
   height: number;
 }
 
-/** The sizes a client may pick from, best first — clients take the first. */
+/** Sizes a client may pick from, best first; a stored uploader-chosen image wins the first slot. */
 export function videoThumbnails(videoId: string, stored: string | null | undefined): InvidiousThumbnail[] {
   const derived: InvidiousThumbnail[] = [
     { quality: "maxres", url: `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`, width: 1280, height: 720 },
@@ -30,30 +27,13 @@ export function videoThumbnails(videoId: string, stored: string | null | undefin
     { quality: "medium", url: `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`, width: 320, height: 180 },
     { quality: "default", url: `https://i.ytimg.com/vi/${videoId}/default.jpg`, width: 120, height: 90 },
   ];
-  /*
-   * The stored image wins the first slot when we have one. It is the frame the
-   * uploader chose — a designed thumbnail lives under a signed, numbered name
-   * that cannot be derived from the id, and deriving one anyway would quietly
-   * downgrade every card to the generic frame.
-   *
-   * When it is one of the derived names after all, it is moved rather than
-   * added: two entries claiming to be the same quality is a list a client picks
-   * from wrongly.
-   */
   if (!stored) return derived;
   const known = derived.find((thumbnail) => thumbnail.url === stored);
   if (known) return [known, ...derived.filter((thumbnail) => thumbnail !== known)];
   return [{ quality: "maxres", url: stored, width: 1280, height: 720 }, ...derived];
 }
 
-/**
- * A subscriber count as a number, from the text YouTube drew.
- *
- * The library keeps what was scraped — "1.2M subscribers", "12 k abonnés" —
- * because that is what the web interface shows. Clients want an integer, and
- * an approximation of the right magnitude is closer to the truth than the zero
- * that "unknown" would have to mean.
- */
+/** A scraped "1.2M subscribers" / "12 k abonnés" as an integer of the right magnitude. */
 export function subscriberCount(text: string | null | undefined): number {
   if (!text) return 0;
   const cleaned = text.replace(/\u00a0|\u202f/g, " ").replace(/,(\d)/, ".$1");
@@ -68,20 +48,12 @@ export function channelThumbnails(url: string | null | undefined): InvidiousThum
   return [512, 176, 88, 48].map((size) => ({ quality: `${size}`, url, width: size, height: size }));
 }
 
-/** Unix seconds from the date column, or null when the row carries no date. */
 function publishedSeconds(publishedAt: string | null | undefined): number | null {
   if (!publishedAt) return null;
   const ms = Date.parse(publishedAt);
   return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
 }
 
-/**
- * The phrase a scraped result carries instead of a date.
- *
- * YouTube search says "2 years ago" and never the day. Clients show this text
- * when it is there and fall back to formatting the timestamp when it is not,
- * so passing it through keeps a search result as informative as it was.
- */
 function publishedTextFrom(published: PublishedAgo | null | undefined): string | undefined {
   if (!published) return undefined;
   const value = Math.max(0, Math.round(published.value));
@@ -120,7 +92,6 @@ export interface InvidiousVideo {
   isUpcoming: boolean;
 }
 
-/** A library row as a client's list entry. */
 export function videoFromRow(row: VideoRowLike): InvidiousVideo {
   const published = publishedSeconds(row.published_at);
   return {
@@ -141,9 +112,8 @@ export function videoFromRow(row: VideoRowLike): InvidiousVideo {
   };
 }
 
-/** A scraped search hit as a client's list entry. */
 export function videoFromSearchResult(result: SearchResult, now = new Date()): InvidiousVideo {
-  const at = result.publishedAt ?? (result.published ? relativePublishedAt(result.published, now) : null);
+  const at = result.published ? relativePublishedAt(result.published, now) : null;
   const published = publishedSeconds(at);
   const publishedText = publishedTextFrom(result.published);
   return {
@@ -167,11 +137,11 @@ export interface ChannelRowLike {
   channel_id: string;
   title?: string | null;
   custom_title?: string | null;
-  description?: string | null;
   thumbnail?: string | null;
-  banner?: string | null;
   subscriber_count?: string | number | null;
-  video_count?: number | null;
+  /** From the cached "about" payload when the library has one. */
+  description?: string | null;
+  banner?: string | null;
 }
 
 export function channelFromRow(row: ChannelRowLike) {
@@ -184,18 +154,16 @@ export function channelFromRow(row: ChannelRowLike) {
     authorBanners: channelThumbnails(row.banner),
     authorVerified: false,
     description: row.description ?? "",
-    descriptionHtml: row.description ?? "",
+    descriptionHtml: escapeHtml(row.description ?? ""),
     subCount: typeof row.subscriber_count === "number" ? row.subscriber_count : subscriberCount(row.subscriber_count),
-    videoCount: row.video_count ?? 0,
     totalViews: 0,
     isFamilyFriendly: true,
-    allowedRegions: [],
+    allowedRegions: [] as string[],
     latestVideos: [] as InvidiousVideo[],
     relatedChannels: [] as unknown[],
   };
 }
 
-/** A scraped channel hit, which carries counts only as the text YouTube drew. */
 export function channelFromSearchResult(channel: ChannelSearchResult) {
   return {
     type: "channel" as const,
@@ -206,35 +174,17 @@ export function channelFromSearchResult(channel: ChannelSearchResult) {
     authorVerified: false,
     description: "",
     descriptionHtml: "",
-    subCount: 0,
-    videoCount: 0,
+    subCount: subscriberCount(channel.subscriberCount),
+    videoCount: Math.trunc(Number(channel.videoCount.replace(/\D/g, ""))) || 0,
   };
 }
 
-export interface CommentLike {
-  id: string;
-  parent: string | null;
-  text: string;
-  author: string;
-  authorId: string | null;
-  authorThumbnail: string | null;
-  timestamp: number | null;
-  timeText: string | null;
-  likeCount: number;
-  isPinned: boolean;
-  authorIsUploader: boolean;
-}
-
 /**
- * Comments as a client expects them: the top level only.
- *
- * yt-dlp hands back one flat list with a `parent` on each reply, and Invidious
- * hands back top-level comments each carrying a continuation token its replies
- * are fetched with. Rather than mint tokens for a thread nobody has asked for,
- * a comment says how many replies it has and stops there — a reply count with
- * no way to open it is honest; a thread claiming to be complete is not.
+ * Top-level comments only. yt-dlp returns one flat list with a `parent` on each
+ * reply; a comment states how many replies it has instead of minting
+ * continuation tokens for threads nobody has opened.
  */
-export function commentsFrom(comments: CommentLike[]) {
+export function commentsFrom(comments: readonly VideoComment[]) {
   const replyCounts = new Map<string, number>();
   for (const comment of comments) {
     if (!comment.parent || comment.parent === "root") continue;
@@ -253,17 +203,19 @@ export function commentsFrom(comments: CommentLike[]) {
         authorThumbnails: channelThumbnails(comment.authorThumbnail),
         authorIsChannelOwner: comment.authorIsUploader,
         content: comment.text,
-        contentHtml: comment.text,
+        contentHtml: escapeHtml(comment.text),
         ...(comment.timestamp == null ? {} : { published: comment.timestamp }),
         ...(comment.timeText ? { publishedText: comment.timeText } : {}),
         likeCount: comment.likeCount,
         isEdited: false,
         isPinned: comment.isPinned,
-        replies: replyCounts.has(comment.id)
-          ? { replyCount: replyCounts.get(comment.id)!, continuation: "" }
-          : undefined,
+        replies: replyCounts.has(comment.id) ? { replyCount: replyCounts.get(comment.id)!, continuation: "" } : undefined,
       })),
   };
+}
+
+export function escapeHtml(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/\n/g, "<br>");
 }
 
 /**

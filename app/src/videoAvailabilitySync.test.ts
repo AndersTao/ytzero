@@ -95,3 +95,11 @@ describe("what oEmbed's title is allowed to change", () => {
     expect(titleUpdateFor(translated, null)).toBeNull();
   });
 });
+
+describe("rows stored under the current ingest", () => {
+  test("compares against uploader_title, not only the older title_original", () => {
+    const row = { title: "Culture de champignons shiitakés", uploader_title: "椎茸の生産から", title_original: null };
+    expect(titleUpdateFor(row, "椎茸の生産から")).toBeNull();
+    expect(titleUpdateFor(row, "椎茸の生産から（改訂版）")).toEqual({ write: "椎茸の生産から（改訂版）", retitled: true });
+  });
+});

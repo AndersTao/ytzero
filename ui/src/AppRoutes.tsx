@@ -4,6 +4,7 @@ import { api, type ChildStatus, type ProfilePermissions, type Video } from "./ap
 import type { ToastVariant } from "./events";
 import type { PlaybackQueueContext, PlayOptions } from "./playbackQueue";
 import type { ChannelOpenSyncMode } from "../../shared/channelSyncModes";
+import type { ScheduledProgressPlacement } from "../../shared/scheduledProgressPlacement";
 import { DelayedPageSkeleton } from "./components/LoadingState";
 const ArchivePage = lazy(() => import("./pages/ArchivePage"));
 const BookmarksPage = lazy(() => import("./pages/BookmarksPage"));
@@ -39,6 +40,8 @@ type AppRoutesProps = {
   enabledPluginRoutes: Set<string> | null;
   feedSort: "published" | "arrival";
   keepWatchedInFeed: boolean;
+  feedDayDividers: boolean;
+  scheduledProgressPlacement: ScheduledProgressPlacement;
   isAdmin: boolean;
   onPlay: (video: Video, playbackQueue?: PlaybackQueueContext, options?: PlayOptions) => void;
   profilePermissions: ProfilePermissions;
@@ -55,6 +58,8 @@ export default function AppRoutes({
   enabledPluginRoutes,
   feedSort,
   keepWatchedInFeed,
+  feedDayDividers,
+  scheduledProgressPlacement,
   isAdmin,
   onPlay,
   profilePermissions,
@@ -65,7 +70,7 @@ export default function AppRoutes({
   return (
     <Suspense fallback={<DelayedPageSkeleton delay={200} />}>
       <Routes>
-        <Route path="/" element={<FeedPage onPlay={onPlay} showToast={showToast} feedSort={feedSort} keepWatchedInFeed={keepWatchedInFeed} showTopChannels={showTopChannels} />} />
+        <Route path="/" element={<FeedPage onPlay={onPlay} showToast={showToast} feedSort={feedSort} keepWatchedInFeed={keepWatchedInFeed} feedDayDividers={feedDayDividers} scheduledProgressPlacement={scheduledProgressPlacement} showTopChannels={showTopChannels} />} />
         <Route path="/search" element={<SearchPage onPlay={onPlay} hideExternalSearch={childStatus?.local_only ?? false} />} />
         <Route path="/recommendations" element={enabledPluginRoutes?.has("/recommendations")
           ? <RecommendationsPage onPlay={onPlay} loadRecommendations={api.recommendations} />
@@ -83,7 +88,7 @@ export default function AppRoutes({
         <Route path="/watch/:id" element={<WatchPage />} />
         <Route path="/watch/:id/playlist/:playlistId" element={<WatchPage />} />
         <Route path="/channel/:id" element={<ChannelPage onPlay={onPlay} shortsEnabled={shortsEnabled} channelOpenSync={channelOpenSync} />} />
-        <Route path="/subscriptions" element={<SubscriptionsPage />} />
+        <Route path="/subscriptions" element={<SubscriptionsPage isAdmin={isAdmin} />} />
         <Route path="/playlists/:id" element={<UserPlaylistPage onPlay={onPlay} />} />
         <Route path="/playlist/:id" element={<ChannelPlaylistPage />} />
         <Route path="/followed-playlists" element={<FollowedPlaylistsPage />} />

@@ -1,6 +1,7 @@
 import { existsSync, statSync } from "node:fs";
 import { setResponseHeader } from "../responseHeaders";
 import { Hono } from "hono";
+import { requestClientAddress } from "../clientAddress";
 import { database } from "../database";
 import { getSetting } from "../db";
 import { getDownload, listSubtitleFiles, srtToVtt } from "../downloader";
@@ -85,13 +86,6 @@ export class PublicShareMediaLimiter {
       if (remaining > 0) this.counts.set(token, remaining); else this.counts.delete(token);
     };
   }
-}
-
-function clientAddress(c: any): string {
-  return c.req.header("cf-connecting-ip")?.trim()
-    || c.req.header("x-forwarded-for")?.split(",")[0]?.trim()
-    || c.req.header("x-real-ip")?.trim()
-    || "unknown";
 }
 
 function notFound(c: any) {
@@ -283,7 +277,7 @@ export function createPublicShareRouter(uiDir: string) {
 
   const rateLimit = (c: any): Response | null => {
     const token = c.req.param("token") ?? "invalid";
-    const result = limiter.take(`${clientAddress(c)}:${token}`);
+    const result = limiter.take(`${requestClientAddress(c)}:${token}`);
     if (result.allowed) return null;
     return c.json({ error: "rate limited" }, 429, { "Retry-After": String(result.retryAfter) });
   };
