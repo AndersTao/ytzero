@@ -1,4 +1,5 @@
 import type { Language } from "./types";
+import { da } from "./da";
 
 type Messages = {
   discoveryIntro: string; nearbyInstances: string; searchingInstances: string; noInstancesFound: string;
@@ -6,6 +7,7 @@ type Messages = {
 };
 
 export const discoveryMessages: Record<Language, Messages> = {
+  da: da.discovery,
   en: {
     discoveryIntro: "Choose a nearby YT Zero instance or enter its address. Then pair this television with your profile.",
     nearbyInstances: "On your network", searchingInstances: "Looking for YT Zero…", noInstancesFound: "No instances found yet",

@@ -1,3 +1,4 @@
+import { da } from "./da";
 import { localeTags } from "./i18n";
 import type { Language, Video } from "./types";
 
@@ -20,6 +21,7 @@ const fallbackNow: Record<Language, string> = {
   ru: "сейчас",
   ja: "たった今",
   hu: "most",
+  da: da.relativeNow,
 };
 
 const fallbackUnits: Record<Language, Record<RelativeUnit, readonly [string, string]>> = {
@@ -32,6 +34,7 @@ const fallbackUnits: Record<Language, Record<RelativeUnit, readonly [string, str
   ru: { minute: ["мин.", "мин."], hour: ["ч", "ч"], day: ["дн.", "дн."], month: ["мес.", "мес."], year: ["г.", "г."] },
   ja: { minute: ["分", "分"], hour: ["時間", "時間"], day: ["日", "日"], month: ["か月", "か月"], year: ["年", "年"] },
   hu: { minute: ["perc", "perc"], hour: ["óra", "óra"], day: ["nap", "nap"], month: ["hónap", "hónap"], year: ["év", "év"] },
+  da: da.relativeUnits,
 };
 
 function relativeTimeConstructor(): RelativeTimeFormatConstructor | null {
@@ -53,6 +56,7 @@ function fallbackRelativeTime(amount: number, unit: RelativeUnit, language: Lang
     case "es": return past ? `hace ${value} ${label}` : `dentro de ${value} ${label}`;
     case "pt-BR": return past ? `há ${value} ${label}` : `em ${value} ${label}`;
     case "ru": return past ? `${value} ${label} назад` : `через ${value} ${label}`;
+    case "da": return past ? `for ${value} ${label} siden` : `om ${value} ${label}`;
     case "ja": return `${value}${label}${past ? "前" : "後"}`;
     case "hu": {
       const pastLabels: Record<RelativeUnit, string> = { minute: "perce", hour: "órája", day: "napja", month: "hónapja", year: "éve" };

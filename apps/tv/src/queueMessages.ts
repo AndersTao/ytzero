@@ -1,6 +1,8 @@
 import type { Language } from "./types";
+import { da } from "./da";
 
 export const queueCountMessages: Record<Language, Partial<Record<Intl.LDMLPluralRule, string>> & { other: string }> = {
+  da: da.queueCount,
   en: { one: "{count} video", other: "{count} videos" },
   pl: { one: "{count} film", few: "{count} filmy", many: "{count} filmów", other: "{count} filmu" },
   de: { one: "{count} Video", other: "{count} Videos" },
@@ -22,6 +24,7 @@ const en = {
 };
 type Messages = { [K in keyof typeof en]: string };
 export const queueMessages: Record<Language, Messages> = {
+  da: da.queue,
   en,
   pl: { playQueue: "Kolejka", addToQueue: "Dodaj do kolejki", removeFromQueue: "Usuń z kolejki", queueEmpty: "Kolejka jest pusta", queueEmptyHint: "Dodaj filmy w szczegółach lub przytrzymaj przycisk wyboru na filmie.", clearQueue: "Wyczyść kolejkę", moveEarlier: "Przenieś wcześniej", moveLater: "Przenieś później", nextVideo: "Następny film", previousVideo: "Poprzedni film", upNext: "Następny w kolejności", nowPlaying: "Teraz odtwarzane", queueFull: "Kolejka jest pełna (100 filmów)", feedVideos: "Najnowsze filmy", previousSlide: "Poprzedni wyróżniony film", nextSlide: "Następny wyróżniony film", queueLoadError: "Nie udało się wczytać następnego filmu." },
   de: { playQueue: "Warteschlange", addToQueue: "Zur Warteschlange hinzufügen", removeFromQueue: "Aus Warteschlange entfernen", queueEmpty: "Deine Warteschlange ist leer", queueEmptyHint: "Füge Videos in den Details hinzu oder halte die Auswahltaste auf einem Video gedrückt.", clearQueue: "Warteschlange leeren", moveEarlier: "Nach vorne verschieben", moveLater: "Nach hinten verschieben", nextVideo: "Nächstes Video", previousVideo: "Vorheriges Video", upNext: "Als Nächstes", nowPlaying: "Aktuelle Wiedergabe", queueFull: "Warteschlange ist voll (100 Videos)", feedVideos: "Neueste Videos", previousSlide: "Vorheriges hervorgehobenes Video", nextSlide: "Nächstes hervorgehobenes Video", queueLoadError: "Das nächste Video konnte nicht geladen werden." },

@@ -1,4 +1,5 @@
 import type { Language } from "./types";
+import { da } from "./da";
 
 const en = {
   "syncChannel": "Sync channel",
@@ -21,6 +22,7 @@ const en = {
 };
 type Messages = Record<keyof typeof en, string>;
 export const libraryMessages: Record<Language, Messages> = {
+  da: da.library,
   en,
   "pl": {
   "syncChannel": "Synchronizuj",

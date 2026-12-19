@@ -1,5 +1,5 @@
 import type { PlaybackQueueContext } from "./playbackQueue";
-export type Language = "en" | "pl" | "de" | "fr" | "es" | "pt-BR" | "ru" | "ja" | "hu";
+export type Language = "en" | "pl" | "de" | "fr" | "es" | "pt-BR" | "ru" | "ja" | "hu" | "da";
 
 export type AuthMethod = "none" | "shared" | "per_profile" | "oidc" | "proxy_header";
 

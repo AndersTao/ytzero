@@ -80,7 +80,8 @@
       "pt-BR": "./locales/pt-BR.json",
       "ru": "./locales/ru.json",
       "ja": "./locales/ja.json",
-      "hu": "./locales/hu.json"
+      "hu": "./locales/hu.json",
+      "da": "./locales/da.json"
     }
   }
 }
