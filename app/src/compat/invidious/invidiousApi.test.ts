@@ -475,7 +475,7 @@ if (process.env[ISOLATION_FLAG] !== "1") {
       forged.searchParams.set("u", String(otherId));
       expect((await request(forged.pathname + forged.search)).status).toBe(403);
       expect((await request(link.replace("mediaVid0001", "followedV01"))).status).toBe(403);
-      expect((await request(link.replace(/signature=[0-9a-f]/, "signature=0"))).status).toBe(403);
+      expect((await request(link.replace(/signature=([0-9a-f])/, (_, first: string) => `signature=${first === "f" ? "0" : "f"}`))).status).toBe(403);
       expect((await request(`/api/v1/media/mediaVid0001`)).status).toBe(403);
       const expired = pathOf(await signedMediaUrl(origin, ownerId, "mediaVid0001", Date.now() - 24 * 3600 * 1000));
       expect((await request(expired)).status).toBe(403);

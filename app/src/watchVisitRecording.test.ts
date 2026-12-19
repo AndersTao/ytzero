@@ -12,6 +12,9 @@ if (process.env[ISOLATION_FLAG] !== "1") {
 } else {
   const root = mkdtempSync(resolve(tmpdir(), "ytzero-watch-visit-"));
   process.env.DB_PATH = resolve(root, "visits.db");
+  // The import of an unknown video asked the real YouTube, and a slow answer
+  // took the suite past its time limit.
+  globalThis.fetch = (async () => { throw new TypeError("no network in this test"); }) as unknown as typeof fetch;
   const { db } = await import("./db");
   const { api } = await import("./routes");
 
