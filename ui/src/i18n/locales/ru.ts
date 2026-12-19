@@ -3,6 +3,8 @@ import { localeFormats } from "../localeFormats";
 import { forkMessages } from "./fork";
 import { surfaceRu } from "./features/surface/ru";
 import { playerMenuRu } from "./features/playerMenu/ru";
+import { youtubeTrafficRu } from "./features/youtubeTraffic/ru";
+import { audioTrackRu } from "./features/audioTrack/ru";
 import { publicSharingRu } from "./features/publicSharing/ru";
 import { invidiousRu } from "./features/invidious/ru";
 import { localChannelsRu } from "./features/localChannels/ru";
@@ -20,6 +22,8 @@ export const ru: Locale = {
   messages: {
     ...surfaceRu,
     ...playerMenuRu,
+    ...youtubeTrafficRu,
+    ...audioTrackRu,
     ...publicSharingRu,
     ...invidiousRu,
     ...localChannelsRu,
@@ -583,6 +587,15 @@ export const ru: Locale = {
     "changelog": "Изменить",
     "changelogHint": "Измените историю, собранную локально, когда была построена эта версия приложения.",
     "changelogEmpty": "Нет Changelog",
+    "releaseAlertNote": "Примечание",
+    "releaseAlertTip": "Совет",
+    "releaseAlertImportant": "Важно",
+    "releaseAlertWarning": "Предупреждение",
+    "releaseAlertCaution": "Осторожно",
+    "releaseSecurityFix": "Исправление безопасности",
+    "securityUpdateTitle": "Доступно обновление безопасности",
+    "securityUpdateBody": "Версия {version} исправляет проблему безопасности. Обновите YT Zero как можно скорее.",
+    "securityUpdateAction": "Посмотреть изменения",
     "changelogLatest": "последний",
     "changelogAvailable": "Обновление доступно",
     "changelogUpcoming": "приближающийся",

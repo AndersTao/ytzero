@@ -1,0 +1,12 @@
+.security-update-banner { align-items: center; margin-bottom: 16px; padding: 8px 8px 8px 14px; }
+.security-update-banner .ui-alert__icon { margin-top: 0; }
+.security-update-banner .ui-alert__copy { flex: 1; }
+.security-update-banner .ui-alert__copy > div { align-items: center; display: flex; gap: 6px 16px; justify-content: space-between; }
+.security-update-banner .ui-alert__copy > div > span { min-width: 0; }
+.security-update-banner .ui-alert__copy strong { display: inline; margin: 0 4px 0 0; }
+.security-update-banner .ui-button { flex: 0 0 auto; }
+@media (max-width: 760px) {
+  .security-update-banner { align-items: flex-start; padding: 10px 12px; }
+  .security-update-banner .ui-alert__icon { margin-top: 2px; }
+  .security-update-banner .ui-alert__copy > div { align-items: flex-start; flex-direction: column; }
+}

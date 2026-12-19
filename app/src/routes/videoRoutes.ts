@@ -5,7 +5,7 @@ import { getUserSetting } from "../db";
 import { fetchVideoChapters, fetchVideoCreators, fetchVideoInfo } from "../youtube";
 import { discoveryRecommendations, dismissDiscoveryRecommendation, getPluginSettings, pluginEnabled, recommendationFeed, refreshDiscoveryInBackground, refreshDiscoveryNow } from "../plugins";
 import { validYouTubeVideoId } from "../youtubeComments";
-import { childDownloadsOnly, childHidesLive, childLocalOnly, isChildUser, isParentLocked } from "../childTime";
+import { childDownloadsOnly, childHidesLive, childHidesShorts, childLocalOnly, isChildUser, isParentLocked } from "../childTime";
 import { channelLiveHiddenSql, followedExists, profileVideoOwnershipExists, shortsUiVisibilitySql } from "../feedQuery";
 import { profileDownloadsEnabled } from "../downloadConfig";
 import { getDeArrowBranding } from "../dearrow";
@@ -497,6 +497,10 @@ api.get("/videos/:id", async (c) => {
   row = await refreshExternalWatchVideo(row, uid);
   if (childHidesLive(uid) && (row.live_status === "live" || row.live_status === "upcoming")) {
     return c.json({ error: "live streams are disabled for this profile" }, 403);
+  }
+  // Same restrictions the native player applies, enforced for the web client too.
+  if ((childHidesShorts(uid) && row.is_short === 1) || (childLocalOnly(uid) && row.external === 1)) {
+    return c.json({ error: "restricted" }, 403);
   }
   const [video] = await attachTags(uid, [row]);
 

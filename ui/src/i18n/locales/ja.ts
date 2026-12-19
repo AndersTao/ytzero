@@ -3,6 +3,8 @@ import { localeFormats } from "../localeFormats";
 import { forkMessages } from "./fork";
 import { surfaceJa } from "./features/surface/ja";
 import { playerMenuJa } from "./features/playerMenu/ja";
+import { youtubeTrafficJa } from "./features/youtubeTraffic/ja";
+import { audioTrackJa } from "./features/audioTrack/ja";
 import { publicSharingJa } from "./features/publicSharing/ja";
 import { invidiousJa } from "./features/invidious/ja";
 import { localChannelsJa } from "./features/localChannels/ja";
@@ -20,6 +22,8 @@ export const ja: Locale = {
   messages: {
     ...surfaceJa,
     ...playerMenuJa,
+    ...youtubeTrafficJa,
+    ...audioTrackJa,
     ...publicSharingJa,
     ...invidiousJa,
     ...localChannelsJa,
@@ -583,6 +587,15 @@ export const ja: Locale = {
     "changelog": "変更履歴",
     "changelogHint": "このアプリケーションバージョンが構築されたときにローカルにバンドルされた履歴を変更します。",
     "changelogEmpty": "変更ログエントリなし",
+    "releaseAlertNote": "注記",
+    "releaseAlertTip": "ヒント",
+    "releaseAlertImportant": "重要",
+    "releaseAlertWarning": "警告",
+    "releaseAlertCaution": "注意",
+    "releaseSecurityFix": "セキュリティ修正",
+    "securityUpdateTitle": "セキュリティアップデートがあります",
+    "securityUpdateBody": "バージョン {version} はセキュリティ上の問題を修正します。できるだけ早く YT Zero を更新してください。",
+    "securityUpdateAction": "変更内容を見る",
     "changelogLatest": "最新記事",
     "changelogAvailable": "最新情報",
     "changelogUpcoming": "アップカム",

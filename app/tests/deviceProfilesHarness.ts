@@ -105,7 +105,7 @@ await unlockChildProfile(child);
 const unpaired = await switchTo({ ...sameOrigin, Cookie: parentCookie }, { id: primary });
 check(unpaired.status === 404 && !unpaired.headers.get("set-cookie"), "an unpaired profile is refused");
 const crossSite = await switchTo({ "Content-Type": "application/json", Cookie: parentCookie, Origin: "https://attacker.example" }, { id: child });
-check(crossSite.status === 401 && !crossSite.headers.get("set-cookie"), "a cross-site swap is refused");
+check(crossSite.status === 403 && !crossSite.headers.get("set-cookie"), "a cross-site swap is refused");
 const plainForm = await switchTo({ "Content-Type": "text/plain", Cookie: parentCookie }, { id: child });
 check(plainForm.status === 401, "a form post cannot swap");
 

@@ -3,6 +3,8 @@ import { localeFormats } from "../localeFormats";
 import { forkMessages } from "./fork";
 import { surfaceDe } from "./features/surface/de";
 import { playerMenuDe } from "./features/playerMenu/de";
+import { youtubeTrafficDe } from "./features/youtubeTraffic/de";
+import { audioTrackDe } from "./features/audioTrack/de";
 import { publicSharingDe } from "./features/publicSharing/de";
 import { invidiousDe } from "./features/invidious/de";
 import { localChannelsDe } from "./features/localChannels/de";
@@ -22,6 +24,8 @@ export const de: Locale = {
   messages: {
     ...surfaceDe,
     ...playerMenuDe,
+    ...youtubeTrafficDe,
+    ...audioTrackDe,
     ...publicSharingDe,
     ...invidiousDe,
     ...localChannelsDe,
@@ -509,6 +513,15 @@ export const de: Locale = {
     changelog: "Änderungsprotokoll",
     changelogHint: "Die beim Erstellen dieser App-Version lokal eingebundene Änderungshistorie.",
     changelogEmpty: "Keine Einträge im Änderungsprotokoll",
+    releaseAlertNote: "Hinweis",
+    releaseAlertTip: "Tipp",
+    releaseAlertImportant: "Wichtig",
+    releaseAlertWarning: "Warnung",
+    releaseAlertCaution: "Vorsicht",
+    releaseSecurityFix: "Sicherheitskorrektur",
+    securityUpdateTitle: "Sicherheitsupdate verfügbar",
+    securityUpdateBody: "Version {version} behebt ein Sicherheitsproblem. Aktualisiere YT Zero so bald wie möglich.",
+    securityUpdateAction: "Änderungen ansehen",
     changelogLatest: "Neueste",
     changelogAvailable: "Update verfügbar",
     changelogUpcoming: "Demnächst",

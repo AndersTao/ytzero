@@ -3,6 +3,8 @@ import { localeFormats } from "../localeFormats";
 import { forkMessages } from "./fork";
 import { surfacePtBr } from "./features/surface/pt-BR";
 import { playerMenuPtBr } from "./features/playerMenu/pt-BR";
+import { youtubeTrafficPtBr } from "./features/youtubeTraffic/pt-BR";
+import { audioTrackPtBr } from "./features/audioTrack/pt-BR";
 import { publicSharingPtBr } from "./features/publicSharing/pt-BR";
 import { invidiousPtBr } from "./features/invidious/pt-BR";
 import { localChannelsPtBr } from "./features/localChannels/pt-BR";
@@ -20,6 +22,8 @@ export const ptBR: Locale = {
   messages: {
     ...surfacePtBr,
     ...playerMenuPtBr,
+    ...youtubeTrafficPtBr,
+    ...audioTrackPtBr,
     ...publicSharingPtBr,
     ...invidiousPtBr,
     ...localChannelsPtBr,
@@ -583,6 +587,15 @@ export const ptBR: Locale = {
     "changelog": "Changelog",
     "changelogHint": "Alterar o histórico agrupado localmente quando esta versão da aplicação foi construída.",
     "changelogEmpty": "Nenhum registro de alterações",
+    "releaseAlertNote": "Nota",
+    "releaseAlertTip": "Dica",
+    "releaseAlertImportant": "Importante",
+    "releaseAlertWarning": "Aviso",
+    "releaseAlertCaution": "Cuidado",
+    "releaseSecurityFix": "Correção de segurança",
+    "securityUpdateTitle": "Atualização de segurança disponível",
+    "securityUpdateBody": "A versão {version} corrige um problema de segurança. Atualize o YT Zero o quanto antes.",
+    "securityUpdateAction": "Ver as mudanças",
     "changelogLatest": "Última",
     "changelogAvailable": "Atualizar disponível",
     "changelogUpcoming": "Próximo",

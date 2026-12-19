@@ -59,6 +59,7 @@ import {
   type DownloadRuleInput,
   type DownloadRulePreview,
   type DownloadSummary,
+  type RemovedDownload,
   type DownloadsResponse,
   type FilterRule,
   type FollowedPlaylist,
@@ -110,6 +111,7 @@ import {
   type VideoSubtitle,
   type YtdlpConfig,
   type YtdlpUpdateResult,
+  type YouTubeTrafficSnapshot,
 } from "./apiTypes";
 import type { ChannelPost } from "./channelPostTypes";
 import type { ExternalSearch, SearchProviderDescription } from "./searchProviderTypes";
@@ -273,6 +275,12 @@ export const api = {
   removeDownloadCookies: () => http<DownloadCookieHealth>("/downloads/cookies", { method: "DELETE" }),
   downloads: (scope: "mine" | "all" = "mine") => http<DownloadsResponse>(`/downloads${scope === "all" ? "?scope=all" : ""}`),
   cancelDownloadQueue: () => http<{ ok: true; cancelled: number }>("/downloads/queue", { method: "DELETE" }),
+  removedDownloads: () => http<{ items: RemovedDownload[]; can_manage: boolean }>("/downloads/removed"),
+  forgetRemovedDownloads: (videoIds?: string[]) => http<{ forgotten: number }>("/downloads/removed/forget", { method: "POST", body: JSON.stringify({ video_ids: videoIds }) }),
+  previewDownloadRename: (template: string) => http<{ changes: number }>("/downloads/files/rename-preview", { method: "POST", body: JSON.stringify({ template }) }),
+  renameDownloadFiles: () => http<{ renamed: number; failed: number }>("/downloads/files/rename", { method: "POST", body: "{}" }),
+  castTicket: (id: string) => http<{ preparing: true } | { ticket: string; url: string; content_type: "hls" | "progressive" }>(`/videos/${id}/cast-ticket`, { method: "POST", body: "{}" }),
+  revokeCastTicket: (id: string, ticket: string) => http<{ ok: true }>(`/videos/${id}/cast-ticket`, { method: "DELETE", body: JSON.stringify({ ticket }) }),
   downloadSummary: () => sharedGet<DownloadSummary>("downloads-summary", "/downloads/summary"),
   downloadConfig: () => sharedGet<DownloadConfigResponse>("downloads-config", "/downloads/config"),
   updateDownloadConfig: (patch: { enabled?: boolean; settings?: Record<string, DownloadSettingValue> }) =>
@@ -321,6 +329,7 @@ export const api = {
   removeExternal: (id: string) => http<{ deleted: number }>(`/external/${id}`, { method: "DELETE" }),
   logs: (limit = 300) => http<AppLogs>(`/logs?limit=${limit}`),
   logsStream: (limit = 300) => new EventSource(`/api/logs/stream?limit=${limit}`),
+  youtubeTraffic: () => http<YouTubeTrafficSnapshot>("/youtube/traffic"),
   version: () => http<AppVersion>("/version"),
   changelog: async (version?: string) => {
     const suffix = version ? `?version=${encodeURIComponent(version)}` : "";
@@ -328,6 +337,7 @@ export const api = {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return response.json() as Promise<AppChangelog>;
   },
+  securityUpdate: () => http<{ release: { version: string; name: string; url: string } | null }>("/updates/security"),
   checkUpdates: () => http<UpdateCheck>("/updates/check", { method: "POST", body: "{}" }),
   notifications: () => sharedGet<{ notifications: AppNotification[]; unread: number }>("notifications", "/notifications"),
   readNotification: (id: number) => http<{ ok: true }>(`/notifications/${id}/read`, { method: "POST", body: "{}" }),

@@ -3,10 +3,11 @@ import "./SettingsPage.css";
 import { createPortal } from "react-dom";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { AlertTriangle, ArchiveRestore, ArrowRight, Check, CheckCircle2, ChevronDown, ChevronUp, Clock, Download, ExternalLink, Eye, EyeOff, FileText, Filter, FolderUp, GripVertical, Info, ListMinus, LoaderCircle, ListMusic, Pencil, Play, Plug, Plus, RefreshCw, RotateCcw, ShieldCheck, Sparkles, Trash2, Tv, UserMinus, UserPlus, UsersRound, Wrench, X, Zap } from "lucide-react";
-import { api, type AppChangelog, type AppLogs, type AppLogStreamEvent, type AppVersion, type AuthMethod, type Channel, type ChannelManualStatus, type ChildLockStatus, type FilterRule, type FollowedPlaylist, type MembersOnlyVisibility, type PluginManifest, type PluginSettingsResponse, type Profile, type ProfilePermissionArea, type ProfilePermissions, type Rule, type ShortsFeedMode, type Tag, type UpdateCheck, type UserPlaylist, type UserPlaylistRule, type Video, SB_CATEGORIES } from "../api";
+import { api, ApiError, type AppChangelog, type AppLogs, type AppLogStreamEvent, type AppVersion, type AuthMethod, type Channel, type ChannelManualStatus, type ChildLockStatus, type FilterRule, type FollowedPlaylist, type MembersOnlyVisibility, type PluginManifest, type PluginSettingsResponse, type Profile, type ProfilePermissionArea, type ProfilePermissions, type Rule, type ShortsFeedMode, type Tag, type UpdateCheck, type UserPlaylist, type UserPlaylistRule, type Video, SB_CATEGORIES } from "../api";
 import { parseCustomPlaybackSpeeds } from "../../../shared/playbackSpeeds";
 import { DEFAULT_WATCH_COMMENTS_LIMIT, normalizeWatchCommentsLimit, normalizeWatchCommentsMode, type WatchCommentsMode } from "../../../shared/watchComments";
 import { normalizeChannelOpenSyncMode, type ChannelOpenSyncMode } from "../../../shared/channelSyncModes";
+import { normalizeAudioTrackPreference, type AudioTrackPreference } from "../../../shared/audioTrackPreference";
 import { normalizeScheduledProgressPlacement, type ScheduledProgressPlacement } from "../../../shared/scheduledProgressPlacement";
 import AuthSettings from "../components/AuthSettings";
 import { NAV_ITEMS, normalizeNav, parseNavConfig, type NavConfigEntry } from "../nav";
@@ -44,7 +45,7 @@ import DatabaseSettings from "../components/DatabaseSettings";
 import { queueSettingWrite, scheduleSettingWrite } from "../settingsWriteQueue";
 import ProfilesSettings, { ProfilePasswordSettings } from "../components/settings/ProfileSettings";
 import { ChannelOwnership, FilterRuleGroups, PlaylistSettingsItem, PluginMultiselect, RuleRow, SidebarNavEditor, TagRow } from "../components/settings/SettingsEditors";
-import { ChangelogNote, LogLine } from "../components/settings/SettingsSupport";
+import { LogLine } from "../components/settings/SettingsSupport";
 
 type Tab = "channels" | "tags" | "playlists" | "display" | "notifications" | "plugins" | "sharing" | "clients" | "advanced" | "profiles" | "auth" | "cluster";
 const TIME_ZONES = (() => {
@@ -105,7 +106,7 @@ export function useSettingsPageController({ showToast }: { showToast: (message: 
   const channelSubTab: "list" | "playlists" | "filters" = section === "filters" || section === "playlists" ? section : "list";
   const tagSubTab: "list" | "rules" = section === "rules" ? "rules" : "list";
   const displaySubTab: "appearance" | "feed" | "navigation" | "playback" | "subtitles" | "screenshots" | "privacy" = section === "feed" || section === "navigation" || section === "playback" || section === "subtitles" || section === "screenshots" || section === "privacy" ? section : section === "sponsorblock" ? "privacy" : "appearance";
-  const advancedSubTab: "external" | "logs" | "changelog" | "dangerous" = section === "external" || section === "logs" || section === "dangerous" ? section : "changelog";
+  const advancedSubTab: "external" | "logs" | "youtube" | "changelog" | "dangerous" = section === "external" || section === "logs" || section === "youtube" || section === "dangerous" ? section : "changelog";
   const setSettingsRoute = (nextTab: Tab, nextSection?: string) => {
     const next = new URLSearchParams();
     next.set("tab", nextTab);
@@ -116,7 +117,7 @@ export function useSettingsPageController({ showToast }: { showToast: (message: 
   const setChannelSubTab = (nextSection: "list" | "playlists" | "filters") => setSettingsRoute("channels", nextSection === "list" ? undefined : nextSection);
   const setTagSubTab = (nextSection: "list" | "rules") => setSettingsRoute("tags", nextSection === "list" ? undefined : nextSection);
   const setDisplaySubTab = (nextSection: "appearance" | "feed" | "navigation" | "playback" | "subtitles" | "screenshots" | "privacy") => setSettingsRoute("display", nextSection === "appearance" ? undefined : nextSection);
-  const setAdvancedSubTab = (nextSection: "external" | "logs" | "changelog" | "dangerous") => setSettingsRoute("advanced", nextSection === "changelog" ? undefined : nextSection);
+  const setAdvancedSubTab = (nextSection: "external" | "logs" | "youtube" | "changelog" | "dangerous") => setSettingsRoute("advanced", nextSection === "changelog" ? undefined : nextSection);
   const [channels, setChannels] = useState<Channel[]>([]);
   const [tags, setTags] = useState<Tag[]>([]);
   const [rules, setRules] = useState<Rule[]>([]);
@@ -225,6 +226,7 @@ export function useSettingsPageController({ showToast }: { showToast: (message: 
   const [subBg, setSubBg] = useState(75);
   const [playerQuality, setPlayerQuality] = useState("auto");
   const [playerDefaultSource, setPlayerDefaultSource] = useState("youtube");
+  const [audioTrack, setAudioTrack] = useState<AudioTrackPreference>("dubbed");
   const [playerSpeed, setPlayerSpeed] = useState("1");
   const [playerSpeedOptions, setPlayerSpeedOptions] = useState<string[]>([]);
   const [watchAutoplayOnLoad, setWatchAutoplayOnLoad] = useState(false);
@@ -528,6 +530,7 @@ export function useSettingsPageController({ showToast }: { showToast: (message: 
       setSubBg(Number.isFinite(Number(r.settings.player_sub_bg)) ? Number(r.settings.player_sub_bg) : 75);
       setPlayerQuality(r.settings.player_quality);
       setPlayerDefaultSource(r.settings.player_default_source || "youtube");
+      setAudioTrack(normalizeAudioTrackPreference(r.settings.audio_track));
       setPlayerSpeed(r.settings.player_speed ?? "1");
       setWatchAutoplayOnLoad(r.settings.watch_autoplay_on_load === "1");
       setPlayerSpeedOptions(parseCustomPlaybackSpeeds(r.settings.player_speed_options));
@@ -1086,8 +1089,8 @@ export function useSettingsPageController({ showToast }: { showToast: (message: 
       setChildLock(r.child_lock);
       setUnlockPin("");
       showToast(t("settingsUnlocked"));
-    } catch {
-      showToast(t("pinInvalid"));
+    } catch (error) {
+      showToast(t(error instanceof ApiError && error.status === 429 ? "loginThrottled" : "pinInvalid"));
     }
   };
 
@@ -1345,6 +1348,7 @@ export function useSettingsPageController({ showToast }: { showToast: (message: 
       items: tabIsVisible("advanced") ? [
         { value: "advanced", label: t("changelog") },
         { value: "advanced:logs", label: t("logs") },
+        { value: "advanced:youtube", label: t("youtubeTrafficNav") },
         { value: "advanced:external", label: t("navExternal"), count: externalVideos.length },
         { value: "advanced:dangerous", label: t("dangerous") },
         ...(tabIsVisible("cluster") ? [{ value: "cluster", label: t("clusterTab") }] : []),
@@ -1485,6 +1489,7 @@ export function useSettingsPageController({ showToast }: { showToast: (message: 
     persistNavConfig,
     playerCc,
     playerHl,
+    audioTrack,
     playerQuality,
     playerDefaultSource,
     playerSpeed,
@@ -1543,6 +1548,7 @@ export function useSettingsPageController({ showToast }: { showToast: (message: 
     setNewPinConfirm,
     setPlayerCc,
     setPlayerHl,
+    setAudioTrack,
     setPlayerQuality,
     setPlayerDefaultSource,
     setPlayerSpeed,

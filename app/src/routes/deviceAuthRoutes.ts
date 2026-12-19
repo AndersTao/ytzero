@@ -11,10 +11,11 @@ import {
 } from "../deviceAuth";
 import { linkDeviceSession } from "../deviceProfiles";
 import { listDeviceSessions, renameDeviceSession, revokeDeviceSession } from "../deviceSessions";
+import { anonymousFlowRetryAfter } from "../authFlowLimit";
 import { log } from "../logger";
 import { registerDeviceProfileRoutes } from "./deviceProfileRoutes";
 
-type ApiEnvironment = { Variables: { userId: number; sessionAdmin?: boolean; profileAdmin?: boolean } };
+type ApiEnvironment = { Variables: { userId: number; sessionAdmin?: boolean; profileAdmin?: boolean; permissionGroupUuid?: string } };
 type Api = Hono<ApiEnvironment>;
 type ApiContext = Context<ApiEnvironment>;
 
@@ -29,7 +30,8 @@ export function registerDeviceAuthRoutes(api: Api, access: DeviceAuthRouteAccess
 
   api.post("/auth/device/code", async (c) => {
     c.header("Cache-Control", "no-store");
-    const { device_name, device_kind } = await c.req.json().catch(() => ({}));
+    if (anonymousFlowRetryAfter(c) > 0) return c.json({ error: "slow_down" }, 429);
+    const { device_name, device_kind } = await c.req.json<Record<string, any>>().catch((): Record<string, any> => ({}));
     const authorization = await beginDeviceAuthorization(device_name, device_kind);
     const verificationUri = `${requestOrigin(c)}/tv/pair`;
     return c.json({
@@ -63,10 +65,10 @@ export function registerDeviceAuthRoutes(api: Api, access: DeviceAuthRouteAccess
     c.header("Cache-Control", "no-store");
     const uid = access.currentUserId(c);
     if (!uid) return c.json({ error: "unauthenticated" }, 401);
-    const { user_code, device_name } = await c.req.json().catch(() => ({}));
+    const { user_code, device_name } = await c.req.json<Record<string, any>>().catch((): Record<string, any> => ({}));
     const normalized = normalizeDeviceUserCode(user_code);
     if (!normalized) return c.json({ error: "invalid or expired device code" }, 404);
-    const approved = await approveDeviceAuthorization(normalized, uid, device_name);
+    const approved = await approveDeviceAuthorization(normalized, uid, c.get("permissionGroupUuid"), device_name);
     if (!approved) return c.json({ error: "invalid, expired, or already approved device code" }, 404);
     log.info("auth.device_approved", { profileId: uid });
     return c.json({ ok: true });
@@ -83,7 +85,7 @@ export function registerDeviceAuthRoutes(api: Api, access: DeviceAuthRouteAccess
   api.put("/auth/devices/:id", async (c) => {
     const uid = access.currentUserId(c);
     if (!uid) return c.json({ error: "unauthenticated" }, 401);
-    const { name } = await c.req.json().catch(() => ({}));
+    const { name } = await c.req.json<Record<string, any>>().catch((): Record<string, any> => ({}));
     if (!await renameDeviceSession(uid, c.req.param("id"), name)) return c.json({ error: "not found" }, 404);
     return c.json({ ok: true });
   });
@@ -98,7 +100,7 @@ export function registerDeviceAuthRoutes(api: Api, access: DeviceAuthRouteAccess
 
   api.post("/auth/device/token", async (c) => {
     c.header("Cache-Control", "no-store");
-    const { device_code, set_cookie, link_session } = await c.req.json().catch(() => ({}));
+    const { device_code, set_cookie, link_session } = await c.req.json<Record<string, any>>().catch((): Record<string, any> => ({}));
     // Cookie mode is only for the instance's own TV login page. Without this a
     // cross-site form (enctype=text/plain) could plant a session the attacker
     // approved in someone else's browser (login CSRF). Checked before the code
@@ -109,7 +111,7 @@ export function registerDeviceAuthRoutes(api: Api, access: DeviceAuthRouteAccess
     if (authorization.kind === "expired") return c.json({ error: "expired_token" }, 400);
     const scope = access.canSwitchProfiles() ? "account" : "profile";
     // Named as it was approved, and kept until it signs out (see DEVICE_SESSION_TTL_SECONDS).
-    const accessToken = await createSession(authorization.userId, scope, false, null, { name: authorization.deviceName, kind: authorization.deviceKind });
+    const accessToken = await createSession(authorization.userId, scope, false, authorization.permissionGroupUuid, { name: authorization.deviceName, kind: authorization.deviceKind });
     // "Add profile" on a TV that is already signed in: the new session joins
     // the one it has (its bearer token, or the cookie the request carries), so
     // the TV can move between the two. Only that session can ask for it.

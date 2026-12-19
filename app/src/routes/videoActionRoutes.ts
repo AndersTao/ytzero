@@ -18,7 +18,7 @@ const BUCKETS = ["today", "tonight", "tomorrow", "tomorrow_evening", "weekend"];
 api.post("/videos/:id/queue", async (c) => {
   const uid = currentUserId(c);
   const id = c.req.param("id");
-  const { bucket } = await c.req.json();
+  const { bucket } = await c.req.json<Record<string, any>>();
   if (!BUCKETS.includes(bucket)) return c.json({ error: "invalid bucket" }, 400);
   if (!await videoExistsStmt.get(id)) {
     if (childLocalOnly(uid)) return c.json({ error: "restricted" }, 403);
@@ -112,7 +112,7 @@ api.post("/videos/:id/watch", async (c) => {
       throw error;
     }
   }
-  const body = await c.req.json().catch(() => ({})) as { playback_context?: unknown };
+  const body = await c.req.json<Record<string, any>>().catch((): Record<string, any> => ({})) as { playback_context?: unknown };
   if (body.playback_context !== undefined) await savePlaybackContext(uid, id, body.playback_context);
   await database.prepare("INSERT INTO history (video_id, user_id) VALUES (?, ?)").run(id, uid);
   await startWatchClock(uid, id);
@@ -212,7 +212,7 @@ api.delete("/videos/:id/progress", async (c) => {
 
 api.post("/videos/:id/tags", async (c) => {
   const uid = currentUserId(c);
-  const { tag_id } = await c.req.json();
+  const { tag_id } = await c.req.json<Record<string, any>>();
   // Only allow tagging with a tag the active profile owns.
   if (!await database.prepare("SELECT 1 FROM tags WHERE id = ? AND user_id = ?").get(tag_id, uid)) {
     return c.json({ error: "tag not found" }, 404);
@@ -227,9 +227,13 @@ api.post("/videos/:id/tags", async (c) => {
 
 api.delete("/videos/:id/tags/:tagId", async (c) => {
   const uid = currentUserId(c);
+  const tagId = c.req.param("tagId");
+  if (!await database.prepare("SELECT 1 FROM tags WHERE id = ? AND user_id = ?").get(tagId, uid)) {
+    return c.json({ error: "tag not found" }, 404);
+  }
   await database.prepare("DELETE FROM video_tags WHERE video_id = ? AND tag_id = ?").run(
     c.req.param("id"),
-    c.req.param("tagId")
+    tagId
   );
   refreshDiscoveryInBackground(uid);
   return c.json({ ok: true });

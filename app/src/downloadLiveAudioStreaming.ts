@@ -1,3 +1,4 @@
+import { recordYtdlpRun, youtubeTraffic } from "./youtubeTraffic";
 import { AudioSourceCache, audioSourceKey } from "./audioSourceCache";
 import { fetchGoogleVideoResponse, safeGoogleVideoUrl } from "./audioUpstreamUrl";
 import { cookieAttemptMemory } from "./cookieAttemptOrder";
@@ -106,6 +107,7 @@ export function createDownloadLiveAudioStreaming(dependencies: DownloadLiveAudio
     ];
     if (useCookies) args.push("--cookies", downloadCookiesFile(userId));
     if (signal.aborted) return null;
+    await youtubeTraffic.acquire();
     let process: ReturnType<typeof Bun.spawn>;
     try {
       process = spawn([YTDLP, ...args], { stdout: "pipe", stderr: "pipe" });
@@ -123,6 +125,7 @@ export function createDownloadLiveAudioStreaming(dependencies: DownloadLiveAudio
         new Response(process.stderr as ReadableStream<Uint8Array>).text(),
         process.exited,
       ]);
+      recordYtdlpRun(exitCode, stderr);
       if (signal.aborted || timedOut || exitCode !== 0) {
         if (!signal.aborted) log.warn("live_stream.resolve_failed", { userId, videoId, exitCode, timedOut, useCookies, selector: args[args.indexOf("-f") + 1],
           reason: /requested format.*not available/i.test(stderr) ? "format_unavailable" : "extractor_failed" });

@@ -1,5 +1,6 @@
 import { XMLParser } from "fast-xml-parser";
 import { youtubeFetch } from "./youtubeFetch";
+import { trackYouTubeCall } from "./youtubeTraffic";
 import { parsePublishedTimeText, type PublishedAgo } from "./youtubeLocaleText";
 import { createRequire } from "module";
 import { decodeHtmlEntities } from "./htmlEntities";
@@ -34,6 +35,8 @@ export interface FeedVideo {
   likes: number | null;
   channelId?: string;
   channelTitle?: string;
+  /** RSS links Shorts as /shorts/<id>; true only for that positive signal. */
+  isShort?: boolean;
 }
 
 export interface ChannelFeed {
@@ -56,6 +59,7 @@ export async function fetchChannelFeed(channelId: string, userId?: number): Prom
     const community = e["media:group"]?.["media:community"];
     const views = Number(community?.["media:statistics"]?.["@_views"]);
     const likes = Number(community?.["media:starRating"]?.["@_count"]);
+    const links = asArray<any>(e.link).map((link) => String(link?.["@_href"] ?? ""));
     return {
       videoId: e["yt:videoId"] ?? "",
       title: decodeHtmlEntities(String(e.title ?? "")),
@@ -68,6 +72,7 @@ export async function fetchChannelFeed(channelId: string, userId?: number): Prom
       likes: Number.isFinite(likes) ? likes : null,
       channelId,
       channelTitle: decodeHtmlEntities(String(feed.title ?? "")),
+      isShort: links.some((href) => /^https:\/\/www\.youtube\.com\/shorts\//.test(href)),
     };
   });
   return {
@@ -77,18 +82,51 @@ export async function fetchChannelFeed(channelId: string, userId?: number): Prom
   };
 }
 
+/** Raised for a channel input that is not a YouTube URL, id or handle. */
+export class ChannelInputError extends Error {}
+
+const CHANNEL_HOSTS = new Set(["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"]);
+const CHANNEL_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const CHANNEL_REDIRECT_LIMIT = 4;
+
+function safeChannelUrl(candidate: string, base?: string): string | null {
+  try {
+    const url = base ? new URL(candidate, base) : new URL(candidate);
+    // A pasted http:// YouTube link is fetched over https, never as typed.
+    if (url.protocol === "http:" && !url.port) url.protocol = "https:";
+    if (url.protocol !== "https:" || url.username || url.password || url.port || !CHANNEL_HOSTS.has(url.hostname.toLowerCase())) return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
 /** Resolve any YouTube channel URL or @handle to a channel ID (UC...). */
 export async function resolveChannelId(input: string, userId?: number): Promise<{ channelId: string; title: string; thumbnail: string }> {
-  let url = input.trim();
-  if (/^UC[\w-]{22}$/.test(url)) {
-    url = `https://www.youtube.com/channel/${url}`;
-  } else if (url.startsWith("@")) {
-    url = `https://www.youtube.com/${url}`;
-  } else if (!/^https?:\/\//.test(url)) {
-    url = `https://www.youtube.com/${url.replace(/^\/+/, "")}`;
+  let candidate = input.trim();
+  if (/^UC[\w-]{22}$/.test(candidate)) {
+    candidate = `https://www.youtube.com/channel/${candidate}`;
+  } else if (candidate.startsWith("@")) {
+    candidate = `https://www.youtube.com/${candidate}`;
+  } else if (!/^[a-z][a-z0-9+.-]*:/i.test(candidate)) {
+    candidate = `https://www.youtube.com/${candidate.replace(/^[/\\]+/, "")}`;
   }
-  const res = await youtubeFetch(url, { headers: youtubeRequestHeaders(userId), redirect: "follow" });
-  const html = await readYouTubeResponseWithCookies(res, "Failed to fetch channel page", userId, url);
+  const first = safeChannelUrl(candidate);
+  if (!first) throw new ChannelInputError("Enter a YouTube channel URL, @handle or channel ID");
+  let url: string = first;
+  // Redirects are followed by hand so every hop stays on YouTube; the profile's
+  // cookies are only ever sent to a validated YouTube host.
+  let res: Response | undefined;
+  for (let hop = 0; hop <= CHANNEL_REDIRECT_LIMIT; hop += 1) {
+    res = await youtubeFetch(url, { headers: youtubeRequestHeaders(userId), redirect: "manual" });
+    if (!CHANNEL_REDIRECT_STATUSES.has(res.status)) break;
+    const location = res.headers.get("location");
+    await res.body?.cancel().catch(() => {});
+    const next: string | null = location && hop < CHANNEL_REDIRECT_LIMIT ? safeChannelUrl(location, url) : null;
+    if (!next) throw new ChannelInputError("Channel page redirected somewhere that is not YouTube");
+    url = next;
+  }
+  const html = await readYouTubeResponseWithCookies(res!, "Failed to fetch channel page", userId, url);
   // The canonical link is authoritative; "channelId" occurrences in page data
   // can belong to recommended channels.
   const idMatch =
@@ -337,7 +375,7 @@ export async function fetchChannelAbout(channelId: string): Promise<ChannelAbout
   const cached = aboutCache.get(channelId);
   if (cached && Date.now() - cached.at < ABOUT_TTL) return cached.data;
 
-  const data = await _yt.getChannel({ channelId });
+  const data = await trackYouTubeCall("api", () => _yt.getChannel({ channelId }), isYouTubeRefusalError);
 
   const meta = deepCollect(data, "channelMetadataRenderer")[0] ?? {};
   const avatar: string = meta.avatar?.thumbnails?.at(-1)?.url ?? "";
@@ -1174,7 +1212,7 @@ export function titleFromWatchInitialData(data: unknown): string | null {
 }
 
 async function fetchVideoInfoFromInnerTube(videoId: string): Promise<VideoInfo> {
-  const data = await _yt.player({ videoId });
+  const data = await trackYouTubeCall("api", () => _yt.player({ videoId }), isYouTubeRefusalError);
   return videoInfoFromPlayerResponse(videoId, data);
 }
 
@@ -1224,7 +1262,7 @@ export async function fetchRelatedVideosAsSomebody(
 ): Promise<RelatedVideo[]> {
   const base = youtubeRequestHeaders();
   const url = `https://www.youtube.com/watch?v=${videoId}`;
-  const res = await fetch(url, {
+  const res = await youtubeFetch(url, {
     headers: { ...base, ...languageHeaders(`${base.Cookie}; ${cookieHeader}`, language) },
   });
   // Sending a jar is not the same as being known for it: an expired one is
@@ -1393,7 +1431,7 @@ export async function fetchVideoChapters(videoId: string, userId?: number): Prom
 export async function classifyIsShort(
   videoId: string,
   title: string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch = youtubeFetch as typeof fetch,
   duration?: string | null,
 ): Promise<boolean | null> {
   if (/#shorts?\b/i.test(title)) return true;

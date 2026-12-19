@@ -103,7 +103,7 @@ export function registerChannelSyncRoutes(api: Api, currentUserId: (context: Api
 export function registerSingleChannelSyncRoute(api: Api, currentUserId: (context: ApiContext) => number): void {
   api.post("/channels/:id/sync", async (c) => {
     const channelId = c.req.param("id");
-    const request = readSingleChannelSyncRequest(await c.req.json().catch(() => null));
+    const request = readSingleChannelSyncRequest(await c.req.json<Record<string, any>>().catch(() => null));
     if (!request) return c.json({ error: "invalid sync mode" }, 400);
     // An automatic page-open sync reports what it decided instead of failing:
     // a disabled or recently synced channel is simply left alone.
@@ -116,7 +116,7 @@ export function registerSingleChannelSyncRoute(api: Api, currentUserId: (context
     try {
       const channel = await database.prepare("SELECT COALESCE(custom_title, title, channel_id) AS title FROM channels WHERE channel_id = ?").get(channelId) as { title: string } | null;
       const uid = currentUserId(c);
-      const job = startChannelSyncJob(uid, [{ channelId, title: channel?.title || channelId, mode: request.mode }], syncChannelByMode(uid));
+      const job = startChannelSyncJob(uid, [{ channelId, title: channel?.title || channelId, mode: request.mode }], syncChannelByMode(uid), { interactive: !request.automatic });
       log.info("channel.sync_job_started", { jobId: job.id, userId: uid, channels: 1, mode: request.mode, automatic: request.automatic });
       return c.json({ job }, 202);
     } catch (error) {

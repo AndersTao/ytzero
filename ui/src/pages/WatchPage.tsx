@@ -75,6 +75,14 @@ import { useProfileAudioMode } from "../audioModePreference";
 import { useAppliedVideoCardActionConfig } from "../videoCardActionConfig";
 const TranscriptDialog = lazy(() => import("../components/TranscriptDialog"));
 const AudioModePlayer = lazy(() => import("../components/AudioModePlayer"));
+// TV playback controls load only where the browser can use them: Google Cast
+// in Chromium on secure pages, AirPlay in Safari. Hidden until device testing
+// is finished; the server-side media tickets stay available.
+const TV_PLAYBACK_ENABLED = false;
+const WatchCastControl = lazy(() => import("../components/watch/WatchCastControl"));
+const WatchAirPlayControl = lazy(() => import("../components/watch/WatchAirPlayControl"));
+const castSupported = TV_PLAYBACK_ENABLED && window.isSecureContext && "chrome" in window;
+const airPlaySupported = TV_PLAYBACK_ENABLED && "WebKitPlaybackTargetAvailabilityEvent" in window;
 
 /**
  * Something to look at while there is no row yet. The identifier alone names
@@ -636,6 +644,19 @@ export default function WatchPage() {
               <span className="btn-label">{t("like")}</span>
             </Button>
             <WatchPlayerModeToggle placement="actions" active={audioActive} available={audioModeAvailable} audioLabel={t("playerAudioMode")} videoLabel={t("playerAudioModeExit")} onToggle={(active) => { capturePlaybackPosition(); setAudioMode(active); }} />
+            {castSupported && <Suspense fallback={null}>
+              <WatchCastControl
+                videoId={video.video_id}
+                title={video.title}
+                channelTitle={video.channel_title}
+                live={video.live_status === "live"}
+                playerRef={playerRef}
+                disabled={watchTogetherTransportLocked}
+              />
+            </Suspense>}
+            {airPlaySupported && <Suspense fallback={null}>
+              <WatchAirPlayControl videoId={video.video_id} live={video.live_status === "live"} playerRef={playerRef} disabled={watchTogetherTransportLocked} />
+            </Suspense>}
             <div className="watch-action-group watch-action-group--playback">
             <IconButton
               className="watch-action-desktop watch-action-medium"

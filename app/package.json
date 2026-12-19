@@ -12,17 +12,19 @@
     "start": "bun src/index.ts"
   },
   "dependencies": {
+    "@hono/bun": "^1.0.1",
     "@resvg/resvg-js": "^2.6.2",
-    "@simplewebauthn/server": "^13.3.2",
+    "@simplewebauthn/server": "^14.2.1",
     "bonjour-service": "^1.4.4",
     "fast-xml-parser": "^5.11.0",
-    "hono": "^4.13.4",
+    "hono": "^5.0.0",
     "innertube.js": "^1.1.5",
     "openid-client": "^6.8.7",
+    "re2js": "^2.11.0",
     "sharp": "^0.35.4"
   },
   "devDependencies": {
     "@types/bun": "^1.1.10",
-    "typescript": "5.9.3"
+    "typescript": "7.0.2"
   }
 }

@@ -39,6 +39,7 @@ const CATALOG: CatalogEntry[] = [
   { view: "display:playback", label: "feedAutoplayBehavior", description: "feedAutoplayBehaviorHint" },
   { view: "display:playback", label: "feedAutoplayDirection", description: "feedAutoplayDirectionHint" },
   { view: "display:playback", label: "quality", description: "qualityHint" },
+  { view: "display:playback", label: "audioTrackPreference", description: "audioTrackPreferenceHint" },
   { view: "display:playback", label: "playbackSpeed", description: "playbackSpeedHint" },
   { view: "display:playback", label: "customPlaybackSpeeds", description: "customPlaybackSpeedsHint" },
   { view: "display:playback", label: "keyboardSeekSeconds", description: "keyboardSeekSecondsHint" },
@@ -62,6 +63,7 @@ const CATALOG: CatalogEntry[] = [
   { view: "profiles", label: "profilePermissionsTitle", description: "profilePermissionsHint" },
   { view: "auth", label: "authTab" },
   { view: "advanced", label: "automaticUpdateChecks", description: "automaticUpdateChecksHint" },
+  { view: "advanced:youtube", label: "youtubeTrafficNav", description: "youtubeTrafficIntro" },
   { view: "advanced:dangerous", label: "backupRestore", description: "backupRestoreHint" },
   { view: "advanced:dangerous", label: "assignChannelsTitle", description: "assignChannelsHint" },
 ];

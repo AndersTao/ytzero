@@ -1,7 +1,8 @@
 import type { Context, Hono } from "hono";
 import { database } from "../database";
 import { getUserSetting } from "../db";
-import { childHidesLive } from "../childTime";
+import { childHidesLive, childHidesShorts } from "../childTime";
+import { profileVideoOwnershipExists } from "../feedQueryFragments";
 import { feedVisibilityWhere, feedSortSql, feedSourceExists, keepsWatchedInFeed, tagFilterSql, filterOnlySql, shortsUiVisibilitySql } from "../feedQuery";
 import { videoSelect, type VideoRow } from "../videoRoutesSupport";
 
@@ -58,6 +59,10 @@ api.get("/feed", async (c) => {
       params.push(channel);
     } else if (!allSources) {
       where.push(feedSourceExists(uid));
+    } else {
+      // "All sources" widens beyond followed feeds, never beyond videos this
+      // profile has a relation to (followed, watched, liked, tagged, ...).
+      where.push(profileVideoOwnershipExists(uid));
     }
     if (q) {
       where.push("(v.title LIKE ? OR v.description LIKE ?)");
@@ -75,6 +80,7 @@ api.get("/feed", async (c) => {
       // rule, whether it was completed in the player or marked from a card.
       if (!keepsWatchedInFeed(uid)) where.push("COALESCE(uv.watched, 0) = 0");
     }
+    if (childHidesShorts(uid)) where.push("COALESCE(v.is_short, 0) = 0");
     // Keep live/upcoming streams available in the dedicated Live tab, while
     // allowing each profile to keep its main feed focused on regular uploads.
     if (c.req.query("only_shorts") !== "1" && (getUserSetting(uid, "hide_live_from_feed") === "1" || childHidesLive(uid))) {

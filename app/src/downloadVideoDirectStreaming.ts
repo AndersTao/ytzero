@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { recordYtdlpRun, youtubeTraffic } from "./youtubeTraffic";
 import { database } from "./database";
 import { downloadCookieAttempts, isAnonymousAddressRefusal, recordDownloadAttempt } from "./downloadStrategy";
 import { fetchGoogleVideoResponse, safeGoogleVideoUrl } from "./audioUpstreamUrl";
@@ -26,7 +27,7 @@ import {
 } from "./videoVodPlaylist";
 import type { DlSettings } from "./downloader";
 import { potArgsFor } from "./ytdlpPotProvider";
-import { audioLanguageFor, preferDubbedAudio } from "./audioTrackLanguage";
+import { preferDubbedAudio, preferredAudioLanguage } from "./audioLanguage";
 
 interface DownloadVideoDirectStreamingDependencies {
   YTDLP: string;
@@ -364,7 +365,7 @@ export function createDownloadVideoDirectStreaming(dependencies: DownloadVideoDi
       : "";
     const video = `bestvideo[ext=mp4][vcodec^=avc1][protocol^=http]${cap}`;
     const audio = "bestaudio[ext=m4a][acodec^=mp4a][protocol^=http]";
-    return `${preferDubbedAudio(video, audio, audioLanguageFor(userId))}${video}+${audio}`;
+    return preferDubbedAudio(video, audio, preferredAudioLanguage(userId), "");
   }
 
   async function resolveAttempt(
@@ -383,6 +384,7 @@ export function createDownloadVideoDirectStreaming(dependencies: DownloadVideoDi
       ...potArgsFor(useCookies),
     ];
     if (signal.aborted) return { kind: "failed" };
+    await youtubeTraffic.acquire();
     let process: ReturnType<typeof Bun.spawn>;
     try {
       process = spawn([YTDLP, ...ytdlpAttemptArgs(args, useCookies, useCookies ? downloadCookiesFile(userId) : null)], { stdout: "pipe", stderr: "pipe" });
@@ -397,6 +399,7 @@ export function createDownloadVideoDirectStreaming(dependencies: DownloadVideoDi
         new Response(process.stderr as ReadableStream<Uint8Array>).text(),
         process.exited,
       ]);
+      recordYtdlpRun(exitCode, stderr);
       if (signal.aborted) return { kind: "failed" };
       if (exitCode !== 0) {
         log.warn("downloads.direct_stream_source_attempt_failed", {

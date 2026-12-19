@@ -1,10 +1,11 @@
+import { recordYtdlpRun, youtubeTraffic } from "./youtubeTraffic";
 import { AudioSourceCache, audioSourceKey } from "./audioSourceCache";
 import { defaultAudioDiagnostic, type AudioDiagnostic } from "./audioDiagnostics";
 import { downloadCookieAttempts, isAnonymousAddressRefusal, recordDownloadAttempt, redactYtdlpDiagnostic } from "./downloadStrategy";
 import { safeGoogleVideoUrl } from "./audioUpstreamUrl";
 import { ytdlpAttemptArgs } from "./downloadConfig";
 import { parseYtdlpHttpHeaders, type YtdlpHttpHeaders } from "./ytdlpHttpHeaders";
-import { audioLanguageFor, audioSelectorFor } from "./audioTrackLanguage";
+import { preferredAudioLanguage } from "./audioLanguage";
 import { potArgsFor } from "./ytdlpPotProvider";
 import { recordVideoGone } from "./videoGoneOnPlayback";
 
@@ -63,10 +64,12 @@ export function createAudioSourceResolver(dependencies: AudioSourceResolverDepen
         userId, videoId, reason, usedCookies: useCookies, ...extra,
       });
     };
+    const language = preferredAudioLanguage(userId);
+    const dub = language ? `bestaudio[acodec^=mp4a][language^=${language}]/bestaudio[ext=m4a][language^=${language}]/` : "";
     const args = [
       `https://www.youtube.com/watch?v=${videoId}`,
       "--ignore-config", "--no-playlist", "--no-warnings",
-      "-f", audioSelectorFor(audioLanguageFor(userId)),
+      "-f", `${dub}bestaudio[acodec^=mp4a]/bestaudio[ext=m4a]/140`,
       "--print", "urls",
       "--print", "%(ext)s",
       "--print", "%(http_headers)j",
@@ -74,6 +77,7 @@ export function createAudioSourceResolver(dependencies: AudioSourceResolverDepen
     ];
     if (signal.aborted) return { source: null, anonymousRefused: false };
 
+    await youtubeTraffic.acquire();
     let process: ReturnType<typeof Bun.spawn>;
     try {
       process = spawn([YTDLP, ...ytdlpAttemptArgs(args, useCookies, useCookies ? downloadCookiesFile(userId) : null)], { stdout: "pipe", stderr: "pipe" });
@@ -93,6 +97,7 @@ export function createAudioSourceResolver(dependencies: AudioSourceResolverDepen
         new Response(process.stderr as ReadableStream<Uint8Array>).text(),
         process.exited,
       ]);
+      recordYtdlpRun(exitCode, stderr);
       if (signal.aborted) return { source: null, anonymousRefused: false };
       if (timedOut) {
         reportFailure("timeout");

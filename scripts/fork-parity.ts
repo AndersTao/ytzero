@@ -38,10 +38,10 @@ function inventory(ref: string | undefined): Record<string, Set<string>> {
   const server = (name: string) => name.startsWith("app/src/");
   return {
     "API route": collect(files, server, /\b\w+\.(get|post|put|patch|delete|all)\(\s*["'`](\/[^"'`]*)/g, (m) => `${m[1].toUpperCase()} ${m[2]}`),
-    "database migration": collect(files, (name) => name === "app/src/databaseMigrations.ts", /version: (\d+),\s+name: "([^"]+)"/g, (m) => `${m[1]} ${m[2]}`),
+    "database migration": collect(files, (name) => /^app\/src\/(databaseMigrations|forkDatabaseMigrations)\.ts$/.test(name), /version: (\d+),\s+name: "([^"]+)"/g, (m) => `${m[1]} ${m[2]}`),
     "database table": collect(files, server, /CREATE TABLE IF NOT EXISTS (\w+)/g, (m) => m[1]),
     "setting": collect(files, (name) => name === "app/src/db.ts", /^  ([a-z][a-z0-9_]+): (?:"|String|`)/gm, (m) => m[1]),
-    "environment variable": collect(files, server, /\b(?:process|Bun)\.env\.([A-Z][A-Z0-9_]+)/g, (m) => m[1]),
+    "environment variable": collect(files, server, /(?:\b(?:process|Bun)\.env\.|_ENV = ")([A-Z][A-Z0-9_]+)/g, (m) => m[1]),
     "page address": collect(files, (name) => name.startsWith("ui/src/"), /path="([^"]+)"/g, (m) => m[1]),
     "Danish text": collect(files, (name) => name.startsWith("ui/src/i18n/") && /(^|\/)da\.ts$/.test(name), /^\s+"?([A-Za-z][\w.]+)"?:\s*["'`]/gm, (m) => m[1]),
     "server message": collect(files, (name) => name === "app/src/serverMessages.ts", /^\s+"?([a-z][\w.]+)"?:/gm, (m) => m[1]),

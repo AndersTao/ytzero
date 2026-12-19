@@ -3,6 +3,7 @@ import { downloadCookieAttempts, isAnonymousAddressRefusal, recordDownloadAttemp
 import { log } from "./logger";
 import { potArgsFor } from "./ytdlpPotProvider";
 import { MAX_WATCH_COMMENTS_LIMIT } from "../../shared/watchComments";
+import { recordYtdlpRun, youtubeTraffic } from "./youtubeTraffic";
 
 const COMMENTS_TTL_MS = 5 * 60_000;
 const COMMENTS_TIMEOUT_MS = 60_000;
@@ -155,6 +156,7 @@ async function runYtdlp(userId: number, videoId: string, sort: VideoCommentSort,
     "--print", "%(comments)j",
     `https://www.youtube.com/watch?v=${videoId}`,
   ];
+  await youtubeTraffic.acquire();
   let proc: ReturnType<typeof Bun.spawn>;
   try {
     proc = Bun.spawn(ytdlpCommand(userId, args, useCookies), { stdout: "pipe", stderr: "pipe" });
@@ -169,6 +171,7 @@ async function runYtdlp(userId: number, videoId: string, sort: VideoCommentSort,
       new Response(proc.stderr as ReadableStream<Uint8Array>).text(),
       proc.exited,
     ]);
+    recordYtdlpRun(code, stderr);
     if (code !== 0) {
       const detail = stderr.trim().split(/\r?\n/).filter(Boolean).at(-1) ?? `yt-dlp exited with code ${code}`;
       throw classifyVideoCommentsError(detail, timedOut);

@@ -2,6 +2,8 @@ import { localeFormats } from "../localeFormats";
 import { forkMessages } from "./fork";
 import { surfaceEn } from "./features/surface/en";
 import { playerMenuEn } from "./features/playerMenu/en";
+import { youtubeTrafficEn } from "./features/youtubeTraffic/en";
+import { audioTrackEn } from "./features/audioTrack/en";
 import { publicSharingEn } from "./features/publicSharing/en";
 import { invidiousEn } from "./features/invidious/en";
 import { localChannelsEn } from "./features/localChannels/en";
@@ -22,6 +24,8 @@ export const en = {
   messages: {
     ...surfaceEn,
     ...playerMenuEn,
+    ...youtubeTrafficEn,
+    ...audioTrackEn,
     ...publicSharingEn,
     ...invidiousEn,
     ...localChannelsEn,
@@ -509,6 +513,15 @@ export const en = {
     changelog: "Changelog",
     changelogHint: "Change history bundled locally when this application version was built.",
     changelogEmpty: "No changelog entries",
+    releaseAlertNote: "Note",
+    releaseAlertTip: "Tip",
+    releaseAlertImportant: "Important",
+    releaseAlertWarning: "Warning",
+    releaseAlertCaution: "Caution",
+    releaseSecurityFix: "Security fix",
+    securityUpdateTitle: "Security update available",
+    securityUpdateBody: "Version {version} fixes a security issue. Update YT Zero as soon as possible.",
+    securityUpdateAction: "See what changed",
     changelogLatest: "Latest",
     changelogAvailable: "Update available",
     changelogUpcoming: "Upcoming",

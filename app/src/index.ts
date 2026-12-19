@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { serveStatic } from "hono/bun";
+import { serveStatic } from "@hono/bun";
 import { api, isAdmin } from "./routes";
 import { registerWebSubAdminRoutes, registerWebSubCallback, startWebSubMaintenance } from "./websubRoutes";
 import { registerChannelLiveFeedRoutes } from "./routes/channelLiveFeedRoutes";
@@ -12,13 +12,14 @@ import { database, databaseConfig } from "./database";
 import { startSQLiteMaintenance } from "./sqliteMaintenance";
 import { startScheduler } from "./refreshScheduler";
 import { startDownloader } from "./downloader";
+import { runAsBackgroundYouTubeTraffic } from "./youtubeTraffic";
 import { log } from "./logger";
 import { COMMIT, VERSION } from "./version";
 import { createAppIconPng, createAppIconSvg } from "./app-icon";
 import { createAppManifest } from "./app-manifest";
 import { collectDiagnosticSnapshot } from "./diagnostics";
 import { migrateLegacyProfileAvatars } from "./profileAvatars";
-import { flushTubeArchivistWatched, scheduleTubeArchivistSync } from "./tubeArchivist";
+import { scheduleTubeArchivistSync } from "./tubeArchivist";
 import { environmentAuthMethod, environmentAuthPasswordConfigured } from "./authEnvironment";
 import { startAppEventRelay } from "./appEvents";
 import { deploymentMode } from "./deploymentMode";
@@ -128,17 +129,20 @@ const mode = deploymentMode(databaseConfig.engine);
 await startClusterHeartbeat();
 await startAppEventRelay({ cleanup: mode.backgroundTasks });
 if (mode.backgroundTasks) {
-  // Before anything asks for it: the downloader, the transcripts and every
-// yt-dlp path read the same configured location, and on a fresh volume that
-// location is empty until somebody writes it.
-provisionManagedYtdlp();
-startScheduler();
-startWebSubMaintenance();
-// Once, slowly: clear the Livestream mark from premieres the Live tab misled the sync into marking.
-setTimeout(() => void repairStreamBadges().catch(() => {}), 60_000);
-  await startDownloader();
+  // Before anything asks for it: every yt-dlp path reads the same configured
+  // location, and on a fresh volume that is empty until somebody writes it.
+  provisionManagedYtdlp();
+  // Timers created here inherit the context: every scheduled YouTube request
+  // is paced by the adaptive budget, leaving headroom for interactive use.
+  runAsBackgroundYouTubeTraffic(() => {
+    startScheduler();
+    startWebSubMaintenance();
+    // Once, slowly: clear the Livestream mark from premieres the Live tab misled the sync into marking.
+    setTimeout(() => void repairStreamBadges().catch(() => {}), 60_000);
+  });
+  await runAsBackgroundYouTubeTraffic(startDownloader);
+  // Also schedules an immediate drain of the TubeArchivist watched outbox.
   scheduleTubeArchivistSync(true);
-  void flushTubeArchivistWatched();
 } else {
   log.info("scheduler.disabled", { variable: "YTZERO_BACKGROUND_TASKS", database: databaseConfig.engine });
 }

@@ -202,6 +202,16 @@ describe("portable backup classification and restore", () => {
     expect(archiveText).not.toContain('"short_check_attempts"');
   });
 
+  test("excludes the machine-bound YouTube traffic budget", async () => {
+    const sentinel = "YOUTUBE_TRAFFIC_STATE_SENTINEL";
+    db.prepare("INSERT INTO settings(key,value) VALUES('youtube_traffic_state',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+      .run(JSON.stringify({ rate: 7, ceiling: null, lastRefusalAt: null, buckets: [], events: [{ kind: sentinel }] }));
+    const zip = await backup.createPortableBackup({ preset: "full" });
+    const archiveText = [...backup.readPortableZip(zip).values()].map((bytes) => decoder.decode(bytes)).join("\n");
+    expect(archiveText).not.toContain(sentinel);
+    expect(archiveText).not.toContain("youtube_traffic_state");
+  });
+
   test("registry contains no secret section", async () => {
     expect(backup.BACKUP_SECTIONS.some((section) => section.sensitivity === "secret")).toBe(false);
     expect((await backup.backupOptions()).exclusions.join(" ")).toContain("passkeys");
@@ -391,7 +401,8 @@ describe("portable backup classification and restore", () => {
     setSetting("child_lock_enabled", "1");
     setSetting("child_lock_pin_hash", "CHILD-PIN-HASH-DO-NOT-EXPORT");
     setSetting("profile_admin_only_areas", '["settings","profiles"]');
-    db.prepare("UPDATE users SET oidc_subject = ?, is_admin = 1 WHERE id = 1").run("profile-identity-do-not-export@example.com");
+    db.prepare("UPDATE users SET oidc_subject = ?, oidc_issuer = ?, oidc_sub = ?, is_admin = 1 WHERE id = 1")
+      .run("profile-identity-do-not-export@example.com", "https://issuer-do-not-export.example", "BOUND-SUBJECT-DO-NOT-EXPORT");
     db.prepare("UPDATE channels SET feed_refresh_attempted_at = ?, feed_refresh_failures = ? WHERE channel_id = 'UCportable'")
       .run("2099-12-31 23:59:58", 987654321);
     db.prepare(`INSERT INTO channel_posts(post_id,channel_id,body,url) VALUES('cache-post-do-not-export','UCportable','COMMUNITY-CACHE-DO-NOT-EXPORT','https://youtube.com/post/cache-post-do-not-export')`).run();
@@ -414,6 +425,8 @@ describe("portable backup classification and restore", () => {
     expect(serialized).not.toContain("profile_admin_only_areas");
     expect(serialized).toContain('"appearance"');
     expect(serialized).not.toContain("profile-identity-do-not-export@example.com");
+    expect(serialized).not.toContain("issuer-do-not-export");
+    expect(serialized).not.toContain("BOUND-SUBJECT-DO-NOT-EXPORT");
     expect(serialized).not.toContain('"is_admin"');
     expect(serialized).not.toContain("2099-12-31 23:59:58");
     expect(serialized).not.toContain("987654321");
@@ -579,6 +592,7 @@ describe("portable backup classification and restore", () => {
     setUserSetting(1, "channel_posts_tab", "1");
     setUserSetting(1, "watch_show_comments", "auto");
     setUserSetting(1, "channel_open_sync", "recent");
+    setUserSetting(1, "audio_track", "original");
     setUserSetting(1, "ui_font", "Noto Sans JP");
     setUserSetting(1, "surface_material", "nacre");
     setUserSetting(1, "surface_tint", "#3EA6FF");
@@ -619,7 +633,7 @@ describe("portable backup classification and restore", () => {
     const exportedEntries = backup.readPortableZip(zip);
     const exportedManifest = JSON.parse(decoder.decode(exportedEntries.get("manifest.json")!));
     const profileSettingsSection = exportedManifest.sections.find((section: any) => section.id === "profile.settings");
-    expect(profileSettingsSection.schemaVersion).toBe(22);
+    expect(profileSettingsSection.schemaVersion).toBe(23);
     expect(JSON.parse(decoder.decode(exportedEntries.get(profileSettingsSection.path)!)).settings.watch_show_comments).toBe("auto");
     expect(JSON.parse(decoder.decode(exportedEntries.get(profileSettingsSection.path)!)).settings.watch_autoplay_on_load).toBe("1");
     expect(JSON.parse(decoder.decode(exportedEntries.get(profileSettingsSection.path)!)).settings.keep_watched_in_feed).toBe("1");
@@ -628,6 +642,7 @@ describe("portable backup classification and restore", () => {
     expect(JSON.parse(decoder.decode(exportedEntries.get(profileSettingsSection.path)!)).settings.scheduled_progress_placement).toBe("both");
     expect(JSON.parse(decoder.decode(exportedEntries.get(profileSettingsSection.path)!)).settings.watch_comments_limit).toBe("500");
     expect(JSON.parse(decoder.decode(exportedEntries.get(profileSettingsSection.path)!)).settings.channel_open_sync).toBe("recent");
+    expect(JSON.parse(decoder.decode(exportedEntries.get(profileSettingsSection.path)!)).settings.audio_track).toBe("original");
     expect(JSON.parse(decoder.decode(exportedEntries.get(profileSettingsSection.path)!)).settings.ui_font).toBe("Noto Sans JP");
     expect(JSON.parse(decoder.decode(exportedEntries.get(profileSettingsSection.path)!)).settings.surface_material).toBe("nacre");
     expect(JSON.parse(decoder.decode(exportedEntries.get(profileSettingsSection.path)!)).settings.surface_tint).toBe("#3ea6ff");
@@ -679,6 +694,7 @@ describe("portable backup classification and restore", () => {
     setUserSetting(1, "channel_posts_tab", "0");
     setUserSetting(1, "watch_show_comments", "disabled");
     setUserSetting(1, "channel_open_sync", "off");
+    setUserSetting(1, "audio_track", "dubbed");
     setUserSetting(1, "ui_font", "");
     setUserSetting(1, "surface_material", "default");
     setUserSetting(1, "surface_tint", "");
@@ -742,6 +758,7 @@ describe("portable backup classification and restore", () => {
     expect(getUserSetting(1, "channel_posts_tab")).toBe("1");
     expect(getUserSetting(1, "watch_show_comments")).toBe("auto");
     expect(getUserSetting(1, "channel_open_sync")).toBe("recent");
+    expect(getUserSetting(1, "audio_track")).toBe("original");
     expect(getUserSetting(1, "ui_font")).toBe("Noto Sans JP");
     expect(getUserSetting(1, "surface_material")).toBe("nacre");
     expect(getUserSetting(1, "surface_tint")).toBe("#3ea6ff");

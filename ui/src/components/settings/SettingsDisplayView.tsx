@@ -18,6 +18,7 @@ import { SurfaceMaterialSetting } from "./SurfaceMaterialSetting";
 import { SurfaceTintSetting } from "./SurfaceTintSetting";
 import { UiFontSetting } from "./UiFontSetting";
 import { FeedBuilderSettingsSkeleton } from "./SettingsSkeletons";
+import { AudioTrackSetting } from "./AudioTrackSetting";
 import { SidebarNavEditor, VideoCardActionEditor } from "./SettingsEditors"; import { KeyboardShortcutSettings } from "./KeyboardShortcutSettings";
 import PlaybackSpeedOptionsSetting from "./PlaybackSpeedOptionsSetting";
 import { resolvePlaybackSpeeds, serializeCustomPlaybackSpeeds } from "../../../../shared/playbackSpeeds";
@@ -103,6 +104,7 @@ export function SettingsDisplayView({ controller, showToast }: { controller: Set
     persistNavConfig,
     playerCc,
     playerHl,
+    audioTrack,
     playerQuality,
     playerDefaultSource,
     playerSpeed,
@@ -125,6 +127,7 @@ export function SettingsDisplayView({ controller, showToast }: { controller: Set
     setLanguage,
     setPlayerCc,
     setPlayerHl,
+    setAudioTrack,
     setPlayerQuality,
     setPlayerDefaultSource,
     setPlayerSpeed,
@@ -536,6 +539,7 @@ export function SettingsDisplayView({ controller, showToast }: { controller: Set
               }}
             />
           </SettingRow>
+          <AudioTrackSetting value={audioTrack} language={language} onChange={(next) => { setAudioTrack(next); void savePlayer({ audio_track: next }); }} />
 
           <SettingRow label={t("playbackSpeed")} description={t("playbackSpeedHint")}>
             <SelectMenu

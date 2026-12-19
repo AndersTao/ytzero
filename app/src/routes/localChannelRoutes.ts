@@ -1,10 +1,9 @@
 import type { Context, Hono } from "hono";
-import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { extname } from "node:path";
-import { Readable } from "node:stream";
 import { publishAppEventForUser } from "../appEvents";
 import { database } from "../database";
+import { childStatus } from "../childTime";
 import { createLocalChannel, LocalChannelError, localChannelFolder, localVideoPath, scanLocalChannel } from "../localChannels";
 
 type Environment = { Variables: { userId: number; sessionAdmin?: boolean; profileAdmin?: boolean } };
@@ -14,7 +13,7 @@ type ApiContext = Context<Environment>;
 export function registerLocalChannelRoutes(api: Api, access: { currentUserId: (c: ApiContext) => number; isAdmin: (c: ApiContext) => boolean }): void {
   api.post("/local-channels", async (c) => {
     if (!access.isAdmin(c)) return c.json({ error: "admin only" }, 403);
-    const body = await c.req.json().catch(() => ({})) as { folder?: unknown; name?: unknown };
+    const body = await c.req.json<Record<string, any>>().catch((): Record<string, any> => ({})) as { folder?: unknown; name?: unknown };
     if (typeof body.folder !== "string" || (body.name != null && typeof body.name !== "string")) return c.json({ error: "folder and name must be strings" }, 400);
     try {
       const created = await createLocalChannel(body.folder, body.name as string | undefined, access.currentUserId(c));
@@ -45,6 +44,7 @@ export function registerLocalChannelRoutes(api: Api, access: { currentUserId: (c
   });
 
   api.on(["GET", "HEAD"], "/local-videos/:id/media", async (c) => {
+    if ((await childStatus(access.currentUserId(c))).locked) return c.json({ error: "playback restricted" }, 403);
     const id = c.req.param("id");
     const allowed = await database.prepare(`SELECT 1 FROM local_videos lv
       JOIN user_channels uc ON uc.channel_id=lv.channel_id
@@ -83,6 +83,7 @@ export function registerLocalChannelRoutes(api: Api, access: { currentUserId: (c
     headers["Content-Length"] = String(range ? end - start + 1 : size);
     const status = range ? 206 : 200;
     if (c.req.method === "HEAD") return new Response(null, { status, headers });
-    return new Response(Readable.toWeb(createReadStream(path, { start, end })) as unknown as ReadableStream, { status, headers });
+    // A file slice streams from disk at the client's pace; Readable.toWeb() in Bun buffers the whole range.
+    return new Response(Bun.file(path).slice(start, end + 1), { status, headers });
   });
 }

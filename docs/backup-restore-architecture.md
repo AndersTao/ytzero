@@ -39,7 +39,11 @@ linked from **Settings → Dangerous**. It contains two top-level operations:
 Child profiles cannot access either operation. In v1, portable export and
 restore are admin-only because they can expose or modify other profiles' data
 and instance-wide configuration. A current-profile-only export can be added
-later without changing the archive format.
+later without changing the archive format. Owner-only state stays owner-only
+during a restore: unless the primary profile runs it, the
+`instance.access-control` and `profile.access-control` sections and any source
+profile that resolves to the primary profile are skipped with a warning. A
+restore never marks the primary profile as a child profile.
 
 ## Export presets and categories
 
@@ -235,6 +239,19 @@ its access. Neither tickets nor their parent session tokens enter a backup,
 settings catalogue, diagnostics payload, or persistent file. Restarting the
 server requires a new ticket; multi-worker deployments must keep the ticket and
 media requests on the issuing worker, as with the existing in-memory HLS jobs.
+
+Cast and AirPlay receivers use the same `MediaTicketStore`. A web session
+exchanges itself for a ticket that lives six hours, because the TV keeps
+fetching ranges and segments without the browser. It is still bound to that
+session (or, on instances without login, revoked once login is enabled) and is
+never persisted or exported.
+
+The adaptive YouTube request budget (`youtube_traffic_state` in `settings`) is
+machine-bound, rebuildable runtime state. It holds the learned
+requests-per-minute rate, the last refused rate, 24 hours of five-minute
+request counters and the latest budget adjustments for this server's egress
+address. It is not in the portable settings allowlist, is never exported, and a
+missing or discarded value restarts learning from the default budget.
 
 The native player's resume position and duration reuse the portable personal
 state in `profile.video-state`; completion reuses the existing watched/history
@@ -462,6 +479,14 @@ instance backup.
   replace uses the `off` application default. The sync cooldowns that keep an
   automatic page-open sync from repeating are runtime behaviour derived from
   channel refresh timestamps, which are rebuildable cache and never exported.
+  `audio_track` is portable per-profile playback configuration for which audio
+  plays, streams and is downloaded when a video has dubbed tracks: `dubbed` (the
+  track in the profile language, the default) or `original` (the source track
+  yt-dlp ranks first). Restore normalizes an unknown value to `dubbed`. It is
+  recorded by `profile.settings` schema v23; schemas 1–22 remain readable: merge
+  retains the target value when the key is absent, while replace uses the
+  `dubbed` application default. Audio already in a downloaded file is part of
+  that file and is not changed by restoring the setting.
   Feed-builder configuration is portable personal configuration in the separate versioned `profile.feed-builder` section. It references portable tag and personal-playlist UUIDs plus channel and followed-playlist IDs, so that section depends on the corresponding organization sections. Its revision is preserved for optimistic concurrency; expired composed-feed session snapshots are rebuildable cache and are never exported.
   The visibility of the child-watching shortcut is also a portable per-profile
   presentation preference. It defaults to visible; live child activity remains
@@ -635,7 +660,10 @@ instance backup.
   target profile's current preference unchanged (new profiles default to the
   neutral tone).
 - `users`: display name, color, avatar reference, order, and child/adult role.
-  Exclude usernames, hashes, OIDC subjects, proxy mappings, and PIN hashes.
+  Exclude usernames, hashes, OIDC subjects, the OIDC issuer/subject a mapped
+  profile is bound to (`oidc_issuer`, `oidc_sub`; machine-bound security state
+  that is meaningless for another identity provider), proxy mappings, and PIN
+  hashes.
 - `user_channels`: subscriptions and portable per-channel playback/caption/
   members-only overrides. The per-channel Shorts main-feed opt-in is portable
   configuration in `profile.subscriptions` schema v2; older v1 archives inherit

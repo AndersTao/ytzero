@@ -1,3 +1,4 @@
+import { recordYtdlpRun } from "../youtubeTraffic";
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { DB_PATH } from "../db";
@@ -411,6 +412,7 @@ export function startFetch(
         new Response(child.stderr as ReadableStream<Uint8Array>).text(),
         child.exited,
       ]);
+      recordYtdlpRun(exitCode, said);
       if (exitCode !== 0 || !existsSync(partial)) {
         log.warn("invidious.cache_fetch_failed", {
           videoId, exitCode,

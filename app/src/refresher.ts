@@ -1,5 +1,5 @@
 import { database } from "./database";
-import { classifyIsShort, fetchChannelAbout, fetchChannelFeed, fetchChannelPlaylists, fetchChannelStreams, fetchChannelSubscriberCountFromWatch, fetchChannelVideos, fetchChannelVideosDurations, fetchLiveInfo, fetchPlaylistFeed, fetchPlaylistSnapshot, fetchVideoInfo, fetchVideoPublishedAt, isPrivateVideoError } from "./youtube";
+import { classifyIsShort, fetchChannelAbout, fetchChannelFeed, fetchChannelPlaylists, fetchChannelStreams, fetchChannelSubscriberCountFromWatch, fetchChannelVideos, fetchChannelVideosDurations, fetchLiveInfo, fetchPlaylistFeed, fetchPlaylistSnapshot, fetchVideoInfo, fetchVideoPublishedAt, isDeletedVideoError, isPrivateVideoError } from "./youtube";
 import { MetadataCookieFallbackBudget } from "./videoMetadataFallback"; import { isRecordedStream } from "./streamVerification"; import { lookUpVideoNoting, MEMBERS_MARKED_COLUMN, MEMBERS_ONLY_RECHECK_DUE, reopenNoLengthVideosOnce, SCHEDULED_START_PENDING } from "./videoLookupNotes";
 import { applyAutoTags } from "./autotags";
 import { applyPlaylistRulesToVideo } from "./userPlaylists";
@@ -421,18 +421,14 @@ export async function refreshChannel(channelId: string, userId?: number): Promis
       log.info("video.added", { source: "rss", channelId, videoId: v.videoId, title: v.title, publishedAt: v.publishedAt });
     }
   }
-  /*
-   * A video that has just arrived is listed under the title its uploader
-   * wrote, because that is all the feed carries. The channel page is read in
-   * the language this library is kept in and knows the title a reader here
-   * should see — so when something new came in, it is worth the one request
-   * that fetches it, and the titles of everything else the page lists come
-   * back with it.
-   *
-   * Only when something arrived: a channel that added nothing has nothing to
-   * relabel, and asking anyway would be a request every quarter of an hour per
-   * followed channel, for ever.
-   */
+  // The feed's /shorts/ link is authoritative and costs no extra request, so
+  // settle it before any YouTube call below can be refused.
+  const markRssShort = database.prepare("UPDATE videos SET is_short = 1, short_check_next_attempt_at = NULL WHERE video_id = ? AND COALESCE(is_short, 0) = 0");
+  for (const v of feed.videos) {
+    if (v.isShort && (await markRssShort.run(v.videoId)).changes > 0) log.info("video.short_checked", { videoId: v.videoId, isShort: true, source: "rss" });
+  }
+  // RSS carries the uploader's title. Only a newly arriving upload warrants
+  // an extra channel-page request to display YouTube's translated card title.
   if (added > 0) {
     try {
       const listed = await fetchChannelVideos(channelId, userId);
@@ -494,27 +490,6 @@ export async function refreshChannel(channelId: string, userId?: number): Promis
 }
 
 /**
- * How long to leave a video alone after an answer that settled nothing.
- *
- * An unknown stays unknown on purpose — writing "not a short" on a guess
- * would let an automatic job act on it — but leaving the row as it was meant
- * the same video came back every refresh, for ever, one request at a time.
- */
-const SHORT_RETRY_BASE_MS = 30 * 60_000;
-const SHORT_RETRY_MAX_MS = 24 * 60 * 60_000;
-const shortRetry = new Map<string, { attempts: number; nextAt: number }>();
-
-export function shortCheckBackoffMs(attempts: number): number {
-  return Math.min(SHORT_RETRY_BASE_MS * 2 ** (Math.max(1, attempts) - 1), SHORT_RETRY_MAX_MS);
-}
-
-export interface ShortsBackfillSummary {
-  checked: number;
-  resolved: number;
-  postponed: number;
-}
-
-/**
  * Resolve is_short for videos that haven't been checked yet (is_short IS NULL).
  * Limited per call to stay polite to YouTube; unknowns remain pending so an
  * automatic job cannot mistake them for regular videos.
@@ -523,9 +498,8 @@ export async function backfillShorts(
   videoIds?: string[],
   limit = SHORTS_BATCH_SIZE,
   classify: (videoId: string, title: string) => Promise<boolean | null> = classifyIsShort,
-  refusing: () => boolean = () => videoInfoRefusalQuiet.quiet(),
-): Promise<ShortsBackfillSummary> {
-  let rows: { video_id: string; title: string }[];
+): Promise<void> {
+  let rows: StoredShortCandidate[];
   if (videoIds && videoIds.length > 0) {
     const ph = videoIds.map(() => "?").join(",");
     rows = await database
@@ -548,38 +522,23 @@ export async function backfillShorts(
                 LIMIT ?`)
       .all(VIDEO_MAINTENANCE_CUTOFF, limit) as StoredShortCandidate[];
   }
-  const setShort = database.prepare("UPDATE videos SET is_short = ? WHERE video_id = ?");
-  const now = Date.now();
-  // A video asked about recently and not settled is left where it was. Asking
-  // again on the next tick is a request every few minutes, for ever, about a
-  // question YouTube has already declined to answer.
-  const due = rows.filter((r) => (shortRetry.get(r.video_id)?.nextAt ?? 0) <= now);
-  let resolved = 0;
-  let postponed = 0;
   let checked = 0;
-  for (const r of due) {
-    // The refusal is of the address, not of these videos. Carrying on spends a
-    // request to be told so again — and the unanswered check was counted
-    // against the video, backing it off for up to a day over a question that
-    // was never put. A refusal that starts mid-pass ends the pass.
-    if (refusing()) break;
-    checked++;
-    const short = await classify(r.video_id, r.title);
-    if (short !== null) {
-      await setShort.run(short ? 1 : 0, r.video_id);
-      shortRetry.delete(r.video_id);
-      resolved++;
-    } else {
-      const attempts = (shortRetry.get(r.video_id)?.attempts ?? 0) + 1;
-      const delayMs = shortCheckBackoffMs(attempts);
-      shortRetry.set(r.video_id, { attempts, nextAt: Date.now() + delayMs });
-      postponed++;
-      log.info("video.short_unknown", { videoId: r.video_id, attempts, retryInMin: Math.round(delayMs / 60_000) });
+  for (const r of rows) {
+    // YouTube is refusing this address: the check would not be put at all, and
+    // must not count as one that settled nothing.
+    if (videoInfoRefusalQuiet.quiet()) break;
+    try {
+      const result = await resolveStoredShort(r, false, classify);
+      if (result.attempted) checked++;
+    } catch (error) {
+      if (isYouTubeRefusalError(error)) {
+        log.info("video.shorts_backfill_halted", { checked, skipped: rows.length - checked });
+        break;
+      }
+      throw error;
     }
-    if (short !== null) log.info("video.short_checked", { videoId: r.video_id, isShort: short });
     await Bun.sleep(120);
   }
-  return { checked, resolved, postponed };
 }
 
 interface StoredShortCandidate {
@@ -611,7 +570,15 @@ const completeShortCheck = database.prepare(`
   WHERE video_id = ? AND is_short IS NULL
 `);
 
-async function resolveStoredShort(candidate: StoredShortCandidate, force = false): Promise<{ attempted: boolean; resolved: boolean }> {
+// A refused check never reached YouTube for this video: restore its schedule
+// instead of letting an address-wide refusal push it back by hours.
+const releaseShortCheck = database.prepare(`
+  UPDATE videos
+  SET short_check_attempts = ?, short_check_next_attempt_at = ?
+  WHERE video_id = ? AND is_short IS NULL
+`);
+
+async function resolveStoredShort(candidate: StoredShortCandidate, force = false, classify: (videoId: string, title: string) => Promise<boolean | null> = classifyIsShort): Promise<{ attempted: boolean; resolved: boolean }> {
   const local = inferIsShortFromMetadata(candidate.title, candidate.duration);
   if (local !== null) {
     const resolved = (await saveKnownShort.run(local ? 1 : 0, candidate.video_id)).changes > 0;
@@ -626,7 +593,15 @@ async function resolveStoredShort(candidate: StoredShortCandidate, force = false
   const reservation = await reserveShortCheck.run(retryInterval, candidate.video_id, force ? 1 : 0);
   if (reservation.changes === 0) return { attempted: false, resolved: false };
 
-  const short = await classifyIsShort(candidate.video_id, candidate.title);
+  let short: boolean | null;
+  try {
+    short = await classify(candidate.video_id, candidate.title);
+  } catch (error) {
+    if (isYouTubeRefusalError(error)) {
+      await releaseShortCheck.run(Number(candidate.short_check_attempts ?? 0), candidate.short_check_next_attempt_at, candidate.video_id);
+    }
+    throw error;
+  }
   const resolved = short !== null && (await completeShortCheck.run(short ? 1 : 0, candidate.video_id)).changes > 0;
   log.info("video.short_checked", {
     videoId: candidate.video_id,
@@ -1380,6 +1355,18 @@ export async function backfillImportedVideos(limit = 15) {
         log.info("video.marked_private", { videoId, source: "import" });
         continue;
       }
+      if (isDeletedVideoError(e)) {
+        // Deleted videos never come back; retrying spends several requests each time.
+        importRetry.delete(videoId);
+        await database.prepare("UPDATE videos SET is_unavailable = 1, is_short = NULL WHERE video_id = ?").run(videoId);
+        await database.prepare(`
+          UPDATE downloads SET status = 'deleted', error = NULL, priority = 0,
+            finished_at = datetime('now')
+          WHERE video_id = ? AND status != 'done'
+        `).run(videoId);
+        log.info("video.marked_unavailable", { videoId, source: "import" });
+        continue;
+      }
       const attempts = (importRetry.get(videoId)?.attempts ?? 0) + 1;
       const delayMs = Math.min(IMPORT_RETRY_BASE_MS * 2 ** (attempts - 1), IMPORT_RETRY_MAX_MS);
       importRetry.set(videoId, { attempts, nextAt: Date.now() + delayMs });
@@ -1475,9 +1462,10 @@ let liveRefreshing = false;
 export const liveStatusRefreshIsRunning = () => liveRefreshing;
 
 /**
- * Check live status for all followed channels. Runs on a short interval
- * independent of the full feed refresh. Channels currently live or upcoming
- * are checked first so a stream that just started surfaces quickly.
+ * Check live status of followed channels. Runs on a short interval independent
+ * of the full feed refresh. Upstream puts most channels on a slower rotation;
+ * here only channels somebody switched live checks on for are asked about at
+ * all (see liveChecks.ts), so each of them is asked every time.
  */
 export async function refreshAllLiveStatuses(): Promise<void> {
   if (maintenanceActive()) {

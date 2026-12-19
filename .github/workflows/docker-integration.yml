@@ -128,6 +128,7 @@ jobs:
             YTZERO_COMMIT=${{ needs.prepare.outputs.commit }}
             YTZERO_CHANGELOG_PREGENERATED=1
             YTDLP_REVISION=${{ needs.prepare.outputs.commit }}
+            SECURITY_UPDATES_STAMP=${{ github.run_id }}
           cache-from: type=gha,scope=integration-${{ env.PLATFORM_PAIR }}
           cache-to: type=gha,mode=max,scope=integration-${{ env.PLATFORM_PAIR }}
           outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true

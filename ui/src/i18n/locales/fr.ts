@@ -3,6 +3,8 @@ import { localeFormats } from "../localeFormats";
 import { forkMessages } from "./fork";
 import { surfaceFr } from "./features/surface/fr";
 import { playerMenuFr } from "./features/playerMenu/fr";
+import { youtubeTrafficFr } from "./features/youtubeTraffic/fr";
+import { audioTrackFr } from "./features/audioTrack/fr";
 import { publicSharingFr } from "./features/publicSharing/fr";
 import { invidiousFr } from "./features/invidious/fr";
 import { localChannelsFr } from "./features/localChannels/fr";
@@ -47,6 +49,8 @@ export const fr: Locale = {
     "watchUnavailableTitle": "Cette vidéo n'a pas pu être chargée",
     ...surfaceFr,
     ...playerMenuFr,
+    ...youtubeTrafficFr,
+    ...audioTrackFr,
     ...publicSharingFr,
     ...invidiousFr,
     ...localChannelsFr,
@@ -521,6 +525,15 @@ export const fr: Locale = {
     "changelog": "Journal des modifications",
     "changelogHint": "Historique des modifications livré avec cette version de l'application.",
     "changelogEmpty": "Aucune entrée dans le journal des modifications",
+    "releaseAlertNote": "Remarque",
+    "releaseAlertTip": "Conseil",
+    "releaseAlertImportant": "Important",
+    "releaseAlertWarning": "Avertissement",
+    "releaseAlertCaution": "Attention",
+    "releaseSecurityFix": "Correctif de sécurité",
+    "securityUpdateTitle": "Mise à jour de sécurité disponible",
+    "securityUpdateBody": "La version {version} corrige un problème de sécurité. Mettez à jour YT Zero dès que possible.",
+    "securityUpdateAction": "Voir les changements",
     "changelogLatest": "Dernière",
     "changelogAvailable": "Mise à jour disponible",
     "changelogUpcoming": "À venir",

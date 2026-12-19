@@ -2,6 +2,8 @@ import { localeFormats } from "../localeFormats";
 import { forkMessages } from "./fork";
 import { surfaceHu } from "./features/surface/hu";
 import { playerMenuHu } from "./features/playerMenu/hu";
+import { youtubeTrafficHu } from "./features/youtubeTraffic/hu";
+import { audioTrackHu } from "./features/audioTrack/hu";
 import { publicSharingHu } from "./features/publicSharing/hu";
 import { invidiousHu } from "./features/invidious/hu";
 import { localChannelsHu } from "./features/localChannels/hu";
@@ -47,6 +49,8 @@ export const hu: Locale = {
     watchUnavailableTitle: "Ezt a videót nem sikerült betölteni",
     ...surfaceHu,
     ...playerMenuHu,
+    ...youtubeTrafficHu,
+    ...audioTrackHu,
     ...publicSharingHu,
     ...invidiousHu,
     ...localChannelsHu,
@@ -518,6 +522,15 @@ export const hu: Locale = {
     changelog: "Változásnapló",
     changelogHint: "Az alkalmazás jelen verziójának buildeléséhez helyileg csomagolt változástörténet.",
     changelogEmpty: "Nincsenek bejegyzések a változásnaplóban",
+    releaseAlertNote: "Megjegyzés",
+    releaseAlertTip: "Tipp",
+    releaseAlertImportant: "Fontos",
+    releaseAlertWarning: "Figyelmeztetés",
+    releaseAlertCaution: "Vigyázat",
+    releaseSecurityFix: "Biztonsági javítás",
+    securityUpdateTitle: "Biztonsági frissítés érhető el",
+    securityUpdateBody: "A(z) {version} verzió biztonsági hibát javít. Frissítsd a YT Zero-t minél előbb.",
+    securityUpdateAction: "Változások megtekintése",
     changelogLatest: "Legújabb",
     changelogAvailable: "Frissítés elérhető",
     changelogUpcoming: "Hamarosan",

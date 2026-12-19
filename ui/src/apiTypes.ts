@@ -4,6 +4,7 @@ import type { EmojiSkinTone } from "./emojiSkinTone";
 import type { PlaybackQueueContext } from "./playbackQueue";
 import type { WatchCommentsSetting } from "../../shared/watchComments";
 import type { ChannelOpenSyncMode } from "../../shared/channelSyncModes";
+import type { AudioTrackPreference } from "../../shared/audioTrackPreference";
 export { DEFAULT_PLAYBACK_SPEEDS as PLAYBACK_SPEEDS } from "../../shared/playbackSpeeds";
 export interface Tag {
   id: number;
@@ -290,6 +291,7 @@ export interface AppSettings {
   player_sub_bg: string;
   player_quality: string;
   player_default_source: string;
+  audio_track: AudioTrackPreference;
   player_speed: string;
   watch_autoplay_on_load: string;
   player_speed_options: string;
@@ -574,6 +576,17 @@ export interface DownloadsResponse {
   downloads: DownloadItem[];
 }
 
+export interface RemovedDownload {
+  video_id: string;
+  finished_at: string | null;
+  title: string;
+  thumbnail: string;
+  duration: string | null;
+  is_short: number | null;
+  channel_id: string;
+  channel_title: string;
+}
+
 export interface DownloadSummary {
   enabled: boolean;
   queued: number;
@@ -652,6 +665,25 @@ export interface YtdlpConfig {
   update_channel: "stable" | "nightly";
   update_interval_days: 0 | 1 | 3 | 7 | 30;
 }
+export type YouTubeTrafficKind = "rss" | "page" | "api" | "shorts" | "oembed" | "ytdlp";
+export interface YouTubeTrafficTotals { requests: number; interactive: number; background: number; ok: number; refused: number; errors: number }
+export interface YouTubeTrafficSnapshot {
+  now: number;
+  ratePerMinute: number;
+  limits: { min: number; initial: number; max: number };
+  ceiling: { perMinute: number; at: number; expiresAt: number } | null;
+  observedPerMinute: number;
+  backgroundWaiting: number;
+  paused: { retryAt: number } | null;
+  lastRefusalAt: number | null;
+  bucketMs: number;
+  lastHour: YouTubeTrafficTotals;
+  lastDay: YouTubeTrafficTotals;
+  byKind: Record<YouTubeTrafficKind, { requests: number; ok: number; refused: number; errors: number }>;
+  buckets: Array<{ start: number; interactive: number; background: number; ok: number; refused: number; errors: number; waitMs: number; rate: number }>;
+  events: Array<{ at: number; type: "reduced" | "raised"; kind: YouTubeTrafficKind | null; priority: "interactive" | "background" | null; observedPerMinute: number; rateBefore: number; rateAfter: number }>;
+}
+
 export interface YtdlpUpdateResult {
   channel: "stable" | "nightly";
   previous_version: string | null;
@@ -1031,6 +1063,10 @@ export interface AppRelease {
   publishedAt: string;
   url: string;
   notes: string[];
+  /** GitHub-flavoured Markdown release description; absent for entries built from commit subjects. */
+  body?: string;
+  /** The release fixes a security issue (`[[security-fix]]` in its description). */
+  securityFix?: boolean;
   current?: boolean;
   available?: boolean;
   upcoming?: boolean;

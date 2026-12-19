@@ -2,7 +2,7 @@ ARG YTZERO_VERSION=dev
 ARG YTZERO_COMMIT=unknown
 
 # ---- build UI ----
-FROM oven/bun:1.3 AS ui-build
+FROM oven/bun:1.4 AS ui-build
 ARG YTZERO_VERSION
 ARG YTZERO_COMMIT
 ARG YTZERO_CHANGELOG_PREGENERATED=0
@@ -10,7 +10,7 @@ ENV YTZERO_VERSION=${YTZERO_VERSION} \
     YTZERO_COMMIT=${YTZERO_COMMIT}
 WORKDIR /ui
 COPY ui/package.json ui/bun.lock* ./
-RUN bun install
+RUN bun install --frozen-lockfile
 COPY ui/ .
 COPY shared/ /shared/
 RUN if [ "${YTZERO_CHANGELOG_PREGENERATED}" = "1" ]; then bun run build:prepared; else bun run build; fi
@@ -39,7 +39,7 @@ RUN apk add --no-cache curl ca-certificates && \
     curl -fsSL "https://github.com/yt-dlp/${YTDLP_CHANNEL}/releases/latest/download/yt-dlp" -o /yt-dlp && \
     chmod a+rx /yt-dlp
 
-FROM oven/bun:1.3-slim
+FROM oven/bun:1.4-slim
 ARG DENO_VERSION=2.9.5
 ARG BGUTIL_VERSION=1.3.1
 WORKDIR /app
@@ -57,12 +57,22 @@ RUN apt-get update && \
     rm /tmp/install-deno.sh /tmp/bgutil.tar.gz && \
     apt-get purge -y curl unzip && apt-get autoremove -y && \
     rm -rf /var/lib/apt/lists/*
+# Debian security updates. CI restores the layer above from its build cache
+# until its text or the base image changes, so the packages it installed would
+# stay at the versions of the day it was last built. This layer is rebuilt
+# whenever SECURITY_UPDATES_STAMP changes; CI passes a new value on every build.
+ARG SECURITY_UPDATES_STAMP=local
+RUN echo "Applying Debian security updates (${SECURITY_UPDATES_STAMP})" && \
+    apt-get update && \
+    apt-get upgrade -y --no-install-recommends && \
+    rm -rf /var/lib/apt/lists/*
+
 # After the install, so python3 is there to run it, and after its own stage so
 # a fresh binary does not cost the install its cache.
 COPY --from=ytdlp /yt-dlp /usr/local/bin/yt-dlp
 RUN yt-dlp --version
 COPY app/package.json app/bun.lock* ./
-RUN bun install --production
+RUN bun install --production --frozen-lockfile
 COPY app/src ./src
 COPY app/scripts ./scripts
 COPY shared/ /shared/

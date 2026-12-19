@@ -36,6 +36,7 @@ import { normalizeSurfaceMaterial } from "../../shared/surfaceMaterial";
 import { normalizeSurfaceTint, normalizeSurfaceTintStrength } from "../../shared/surfaceTint";
 import { normalizeSeasonalLogoSetting, normalizeSeasonalParticlePlacement, normalizeSeasonalThemeSetting, serializeSeasonalThemeHidden, serializeSeasonalThemeSchedule } from "../../shared/seasonalTheme";
 import { normalizeChannelOpenSyncMode } from "../../shared/channelSyncModes";
+import { normalizeAudioTrackPreference } from "../../shared/audioTrackPreference";
 export const BACKUP_FORMAT = "ytzero.portable-backup"; export const BACKUP_FORMAT_VERSION = 1;
 export const BACKUP_TTL_MS = 30 * 60_000;
 const SESSION_DIR = process.env.RESTORE_SESSION_DIR ?? resolve(import.meta.dir, "../../data/restore-sessions");
@@ -62,7 +63,7 @@ export const BACKUP_SECTIONS: readonly BackupSectionDefinition[] = [
   { id: "instance.channels", schemaVersion: 4, scope: "instance", sensitivity: "normal", dependencies: [], category: "organization", path: () => "instance/channels.jsonl" },
   { id: "profiles.index", schemaVersion: 1, scope: "instance", sensitivity: "normal", dependencies: [], category: "profiles", path: () => "profiles/index.json" },
   { id: "profile.avatar", schemaVersion: 1, scope: "profile", sensitivity: "normal", dependencies: ["profiles.index"], category: "profiles", optional: true, path: (uuid = "") => `assets/avatars/${uuid}` },
-  { id: "profile.settings", schemaVersion: 22, scope: "profile", sensitivity: "normal", dependencies: ["profiles.index"], category: "configuration", path: profilePath("settings.json") },
+  { id: "profile.settings", schemaVersion: 23, scope: "profile", sensitivity: "normal", dependencies: ["profiles.index"], category: "configuration", path: profilePath("settings.json") },
   { id: "profile.feed-builder", schemaVersion: 1, scope: "profile", sensitivity: "normal", dependencies: ["profiles.index", "profile.subscriptions", "profile.followed-playlists", "profile.tags", "profile.playlists"], category: "configuration", path: profilePath("feed-builder.json") },
   { id: "profile.notification-preferences", schemaVersion: 1, scope: "profile", sensitivity: "normal", dependencies: ["profiles.index"], category: "configuration", path: profilePath("notification-preferences.jsonl") },
   { id: "profile.access-control", schemaVersion: 1, scope: "profile", sensitivity: "normal", dependencies: ["profiles.index", "instance.access-control"], category: "configuration", path: profilePath("access-control.json") },
@@ -109,6 +110,7 @@ function portableUserSettingValue(key: string, value: unknown): string {
   if (key === "watch_show_comments") return normalizeWatchCommentsMode(value);
   if (key === "watch_comments_limit") return String(normalizeWatchCommentsLimit(value));
   if (key === "channel_open_sync") return normalizeChannelOpenSyncMode(value);
+  if (key === "audio_track") return normalizeAudioTrackPreference(value);
   if (key === "ui_font") return normalizeUiFont(value);
   if (key === "surface_material") return normalizeSurfaceMaterial(value);
   if (key === "surface_tint") return normalizeSurfaceTint(value);
@@ -230,6 +232,7 @@ async function sectionData(id: string, profile: any | null, referenced: Set<stri
       for (const row of await database.prepare("SELECT key, value FROM user_settings WHERE user_id=?").all(uid) as any[]) {
         if (USER_SETTING_KEYS.includes(row.key)) settings[row.key] = row.key === "watch_show_comments" ? normalizeWatchCommentsMode(row.value)
           : row.key === "channel_open_sync" ? normalizeChannelOpenSyncMode(row.value)
+          : row.key === "audio_track" ? normalizeAudioTrackPreference(row.value)
           : row.key === "ui_font" ? normalizeUiFont(row.value)
           : row.key === "surface_material" ? normalizeSurfaceMaterial(row.value)
           : row.key === "surface_tint" ? normalizeSurfaceTint(row.value)
@@ -428,6 +431,13 @@ export async function commitPortableRestore(adminId: number, id: string, revisio
   try {
     if (database.engine === "sqlite") { await database.exec("PRAGMA wal_checkpoint(FULL)"); copyFileSync(DB_PATH, snapshot); }
     const { entries, data } = decodedSections(state), selected = new Set(state.plan.sections), counts = { created: 0, updated: 0, skipped: 0, warnings: [...state.warnings] as string[] }, profileIds = new Map<string, number>();
+    // Owner-only state stays owner-only during a restore: only the primary profile
+    // may restore roles and permissions, or restore into the primary profile itself.
+    const primaryId = (await database.prepare("SELECT id FROM users ORDER BY id ASC LIMIT 1").get<{ id: number }>())!.id;
+    const ownerRestore = adminId === primaryId;
+    if (!ownerRestore && [selected.delete("instance.access-control"), selected.delete("profile.access-control")].some(Boolean)) {
+      counts.warnings.push("Roles and permissions were skipped: only the primary profile can restore them");
+    }
     const legacyDownloadsEnabled = (data.get("instance.plugins:") ?? []).find((row: any) => row?.id === "downloads")?.enabled;
     const tx = database.transaction(async () => {
       const profilesIndex = data.get("profiles.index:") ?? state.manifest.profiles;
@@ -436,8 +446,9 @@ export async function commitPortableRestore(adminId: number, id: string, revisio
         const mapping = state.plan!.mappings[source.id]; if (!mapping || mapping.action === "skip") { counts.skipped++; continue; }
         let uid: number | null = mapping.action === "merge" ? mapping.targetProfileId! : await mappedObject(state.manifest.sourceInstallationId, "profile", source.id);
         if (!uid) uid = (await database.prepare("SELECT id FROM users WHERE portable_uuid=?").get(source.id) as any)?.id ?? null;
+        if (uid === primaryId && !ownerRestore) { counts.skipped++; counts.warnings.push(`${String(source.name || "Profile")} was skipped: only the primary profile can restore into itself`); continue; }
         if (!uid) { const order = (await database.prepare("SELECT COALESCE(MAX(sort_order),-1)+1 n FROM users").get() as any).n; uid = Number((await database.prepare("INSERT INTO users(name,avatar_color,sort_order,is_child,portable_uuid) VALUES(?,?,?,?,?) RETURNING id").run(String(source.name || "Restored profile"), String(source.color || "#7c5cff"), order, source.isChild ? 1 : 0, source.id)).lastInsertRowid); await assignDefaultPermissionGroup(uid); counts.created++; }
-        else { await database.prepare("UPDATE users SET name=?, avatar_color=?, is_child=? WHERE id=?").run(String(source.name || "Restored profile"), String(source.color || "#7c5cff"), source.isChild ? 1 : 0, uid); counts.updated++; }
+        else { await database.prepare("UPDATE users SET name=?, avatar_color=?, is_child=? WHERE id=?").run(String(source.name || "Restored profile"), String(source.color || "#7c5cff"), source.isChild && uid !== primaryId ? 1 : 0, uid); counts.updated++; }
         await saveMapping(state.manifest.sourceInstallationId, "profile", source.id, uid); profileIds.set(source.id, uid);
       }
       if (selected.has("instance.settings")) { const doc = data.get("instance.settings:"); for (const [key, value] of Object.entries(doc?.settings ?? {})) if (SAFE_GLOBAL_SETTINGS.has(key) && !SECRET_SETTING_KEYS.has(key)) await database.prepare("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(key, portableGlobalSettingValue(key, value)); }
