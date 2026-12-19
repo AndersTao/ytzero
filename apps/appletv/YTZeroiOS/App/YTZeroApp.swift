@@ -32,6 +32,13 @@ struct RootView: View {
     @Environment(AppSession.self) private var session
 
     var body: some View {
+        stage
+            // A video still in picture in picture belongs to the profile before.
+            .onChange(of: session.generation) { PlayerPresenter.closeCurrent() }
+    }
+
+    @ViewBuilder
+    private var stage: some View {
         switch session.stage {
         case .needsServer:
             ServerSetupView()

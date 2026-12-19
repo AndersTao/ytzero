@@ -29,9 +29,10 @@ final class PlayerPresenter: NSObject, AVPictureInPictureControllerDelegate {
     private var inPictureInPicture = false
     private var restoring = false
 
-    /// The one playing now, from whichever screen, so an opened link can
-    /// close it before playing another.
-    private static weak var current: PlayerPresenter?
+    /// The one playing now, from whichever screen, so another video can take
+    /// its place. Held on to while it plays: in picture in picture the list
+    /// it was started from may be left for another.
+    private static var current: PlayerPresenter?
 
     /// Closes the video playing now, also in picture in picture.
     static func closeCurrent() {
@@ -46,8 +47,21 @@ final class PlayerPresenter: NSObject, AVPictureInPictureControllerDelegate {
         topViewController() is PlayerController
     }
 
+    /// Plays the video full screen. One in picture in picture gives way to
+    /// it, from whichever screen it was started; asked for again, that one
+    /// comes back to full screen instead.
     func present(video: Video, client: APIClient, onFinished: @escaping () -> Void, onClose: @escaping (Video) -> Void) {
-        guard !isPresenting, let presenter = Self.topViewController() else { return }
+        // A second tap while the player is on its way up or down.
+        guard !Self.isPlayerOnScreen else { return }
+        if let playing = Self.current, playing.isPresenting {
+            guard playing.inPictureInPicture else { return }
+            if playing.video?.id == video.id {
+                playing.returnFromPictureInPicture()
+                return
+            }
+            playing.close(dismissing: true)
+        }
+        guard let presenter = Self.topViewController() else { return }
         let model = PlayerModel()
         let controller = PlayerController()
         controller.modalPresentationStyle = .fullScreen
@@ -156,6 +170,10 @@ final class PlayerPresenter: NSObject, AVPictureInPictureControllerDelegate {
     private func close(dismissing: Bool) {
         guard isPresenting else { return }
         isPresenting = false
+        if Self.current === self { Self.current = nil }
+        inPictureInPicture = false
+        restoring = false
+        controller?.onDisappear = nil
         attach?.cancel()
         playback?.cancel()
         // Stop it now, while everything watching the player is still there.
@@ -196,13 +214,34 @@ final class PlayerPresenter: NSObject, AVPictureInPictureControllerDelegate {
         onClose = nil
     }
 
+    /// Back to full screen without a press on the floating window's own button.
+    private func returnFromPictureInPicture() {
+        guard let controller, controller.presentingViewController == nil, let presenter = Self.topViewController() else { return }
+        restoring = true
+        presenter.present(controller, animated: true) { [weak controller] in controller?.stopPictureInPicture() }
+    }
+
     // MARK: AVPictureInPictureControllerDelegate
+    //
+    // A video that gave way to another still tells when its window has gone,
+    // by then while the next one plays: only the one playing now is listened to.
+
+    private func isCurrent(_ pictureInPicture: AVPictureInPictureController) -> Bool {
+        controller?.pictureInPicture === pictureInPicture
+    }
 
     func pictureInPictureControllerWillStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
+        guard isCurrent(pictureInPictureController) else { return }
         inPictureInPicture = true
     }
 
+    func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, failedToStartPictureInPictureWithError error: any Error) {
+        guard isCurrent(pictureInPictureController) else { return }
+        inPictureInPicture = false
+    }
+
     func pictureInPictureControllerDidStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
+        guard isCurrent(pictureInPictureController) else { return }
         // As AVKit's own screen did: the video carries on in the corner and
         // the app is usable underneath.
         if let controller, controller.presentingViewController != nil {
@@ -211,6 +250,7 @@ final class PlayerPresenter: NSObject, AVPictureInPictureControllerDelegate {
     }
 
     func pictureInPictureControllerDidStopPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
+        guard isCurrent(pictureInPictureController) else { return }
         inPictureInPicture = false
         // Closed from the floating window rather than brought back: done.
         if !restoring, controller?.presentingViewController == nil { close(dismissing: false) }
@@ -221,7 +261,8 @@ final class PlayerPresenter: NSObject, AVPictureInPictureControllerDelegate {
         _ pictureInPictureController: AVPictureInPictureController,
         restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
     ) {
-        guard let controller, controller.presentingViewController == nil, let presenter = Self.topViewController() else {
+        guard isCurrent(pictureInPictureController), let controller, controller.presentingViewController == nil,
+              let presenter = Self.topViewController() else {
             completionHandler(true)
             return
         }
@@ -251,7 +292,7 @@ final class PlayerController: UIViewController {
     static let pinchToPictureInPicture: CGFloat = 0.7
 
     private let picture = PlayerLayerView.LayerView()
-    private var pictureInPicture: AVPictureInPictureController?
+    private(set) var pictureInPicture: AVPictureInPictureController?
     private var controls: UIViewController?
     /// Set once a pinch has started picture in picture, so one pinch starts it once.
     private var pinchStartedPictureInPicture = false

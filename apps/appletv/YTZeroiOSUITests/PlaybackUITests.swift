@@ -119,6 +119,90 @@ final class PlaybackUITests: XCTestCase {
         snapshot("07-picture-in-picture")
     }
 
+    /// With a video in picture in picture, a tap on another plays that one
+    /// instead, also after a visit to another list, and a tap on the same one brings it back to full screen.
+    /// Needs two videos on the Continue watching shelf.
+    func testAnotherVideoTakesOverFromPictureInPicture() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let server = environment["YTZERO_UITEST_SERVER"], let token = environment["YTZERO_UITEST_TOKEN"] else {
+            throw XCTSkip("Set YTZERO_UITEST_SERVER and YTZERO_UITEST_TOKEN to run against a server.")
+        }
+        let app = XCUIApplication()
+        app.launchEnvironment["YTZERO_UITEST_SERVER"] = server
+        app.launchEnvironment["YTZERO_UITEST_TOKEN"] = token
+        app.launchArguments += ["-AppleLanguages", "(da)", "-AppleLocale", "da_DK"]
+        app.launch()
+
+        XCTAssertTrue(app.staticTexts["Fortsæt med at se"].waitForExistence(timeout: 15), "the shelf should load")
+        let cards = app.scrollViews.element(boundBy: 1).buttons
+        XCTAssertTrue(cards.element(boundBy: 1).waitForExistence(timeout: 5), "the shelf should have two videos")
+        // Labelled "title, channel". The shelf is sorted by what was played
+        // last, so each is found by its name from here on.
+        let first = cards.element(boundBy: 0).label
+        let second = cards.element(boundBy: 1).label
+        XCTAssertNotEqual(first, second)
+
+        cards[first].firstMatch.tap()
+        sleep(12)
+        try sendToPictureInPicture(app, playing: first)
+        snapshot("08-first-in-picture-in-picture")
+
+        // Off to another list and back: it plays on, and still gives way.
+        for place in ["Downloads", "Main"] {
+            app.buttons["menu-button"].tap()
+            XCTAssertTrue(app.buttons[place].waitForExistence(timeout: 5), "the menu should have \(place)")
+            app.buttons[place].tap()
+            sleep(2)
+            snapshot("08-at-\(place)")
+        }
+        XCTAssertTrue(cards[second].waitForExistence(timeout: 10), "the shelf should be back")
+        cards[second].firstMatch.tap()
+        sleep(12)
+        snapshot("09-second-playing")
+        try sendToPictureInPicture(app, playing: second)
+        snapshot("10-second-in-picture-in-picture")
+
+        // The same one again: back to full screen, where it had got to.
+        cards[second].firstMatch.tap()
+        sleep(4)
+        let close = showControls(app)
+        XCTAssertTrue(isShown(second, in: app), "the same video should be back on the full screen")
+        snapshot("11-second-back")
+        close.tap()
+        XCTAssertTrue(app.staticTexts["Fortsæt med at se"].waitForExistence(timeout: 10), "closing should return to the shelves")
+    }
+
+    /// Brings the controls up, checks which video they name, and presses
+    /// picture in picture.
+    private func sendToPictureInPicture(_ app: XCUIApplication, playing label: String) throws {
+        XCTAssertFalse(app.staticTexts["Videoen kunne ikke afspilles."].exists, "the video should play")
+        _ = showControls(app)
+        XCTAssertTrue(isShown(label, in: app), "the player should name \(label)")
+        let button = app.buttons["Billede i billede"]
+        guard button.exists else { throw XCTSkip("No picture in picture on this device.") }
+        button.tap()
+        let shelfTitle = app.staticTexts["Fortsæt med at se"]
+        let back = NSPredicate { _, _ in shelfTitle.isHittable }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: back, object: nil)], timeout: 10), .completed,
+                       "picture in picture should take the player's screen away")
+        sleep(2)
+    }
+
+    /// The player's close button, with the controls up.
+    private func showControls(_ app: XCUIApplication) -> XCUIElement {
+        let close = app.buttons["Luk"]
+        if !close.exists {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
+        }
+        XCTAssertTrue(close.waitForExistence(timeout: 5), "a tap should bring up the player's controls")
+        return close
+    }
+
+    /// Whether the player's controls name the video of this card.
+    private func isShown(_ label: String, in app: XCUIApplication) -> Bool {
+        app.staticTexts.allElementsBoundByIndex.contains { !$0.label.isEmpty && label.hasPrefix($0.label + ", ") && $0.isHittable }
+    }
+
     /// The elapsed time the controls show, in seconds. Brings them up with a
     /// tap in the middle and sends them away again.
     private func shownPosition(_ app: XCUIApplication, _ picture: XCUIElement) -> Int {
